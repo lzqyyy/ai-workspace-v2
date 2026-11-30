@@ -119,6 +119,26 @@ class CDP {
     })()`);
     await waitFor(`document.getElementById('project-name').textContent === 'Browser E2E ${unique}'`, 20000, 'Project creation');
 
+    await evaluate("document.getElementById('project-settings').click()");
+    await waitFor("document.getElementById('project-settings-dialog').open", 10000, 'Project settings');
+    await evaluate(`(() => {
+      document.getElementById('new-capability-gap').click();
+      document.getElementById('gap-capability').value = 'Frontend engineering ${unique}';
+      document.getElementById('gap-deliverable').value = 'Registration page';
+      document.getElementById('gap-timeframe').value = 'one week';
+      document.getElementById('gap-priority').value = 'high';
+      document.getElementById('gap-criteria').value = 'Responsive form submits successfully';
+      document.getElementById('capability-gap-form').requestSubmit();
+      return true;
+    })()`);
+    await waitFor(`Array.from(document.querySelectorAll('#capability-gap-list .gap-card-head strong')).some((node) => node.textContent === 'Frontend engineering ${unique}')`, 15000, 'Capability gap draft');
+    await evaluate(`(() => {
+      const button = Array.from(document.querySelectorAll('#capability-gap-list button')).find((node) => node.textContent === '确认版本');
+      button.click(); return true;
+    })()`);
+    await waitFor("Array.from(document.querySelectorAll('#capability-gap-list .gap-card-head small')).some((node) => node.textContent === '已确认 V1')", 15000, 'Capability gap confirmation');
+    await evaluate("document.querySelector('[data-close-dialog=\"project-settings-dialog\"]').click()");
+
     await evaluate("document.getElementById('new-agent').click()");
     await waitFor("document.getElementById('agent-dialog').open");
     await evaluate(`(() => {
@@ -149,18 +169,20 @@ class CDP {
       messageCount: document.querySelectorAll('.message').length,
       agentText: Array.from(document.querySelectorAll('.message.agent .message-content')).map((node) => node.textContent),
       runState: document.getElementById('run-state-text').textContent,
-      sendEnabled: !document.getElementById('send-button').disabled
+      sendEnabled: !document.getElementById('send-button').disabled,
+      gapConfirmed: Array.from(document.querySelectorAll('#capability-gap-list .gap-card-head small')).some((node) => node.textContent === '已确认 V1')
     }))()`);
     assert.strictEqual(result.role, 'owner');
     assert.ok(result.messageCount >= 2, JSON.stringify(result));
     assert.strictEqual(result.runState, '已完成');
     assert.strictEqual(result.sendEnabled, true);
+    assert.strictEqual(result.gapConfirmed, true);
     if (cdp.exceptions.length) throw new Error(`Browser runtime exceptions: ${cdp.exceptions.join('; ')}`);
 
     fs.mkdirSync(path.dirname(screenshotPath), {recursive: true});
     const screenshot = await cdp.send('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, session);
     fs.writeFileSync(screenshotPath, Buffer.from(screenshot.data, 'base64'));
-    console.log(JSON.stringify({status: 'PASS', project: result.project, conversation: result.title, role: result.role, message_count: result.messageCount, run_state: result.runState, screenshot: screenshotPath}));
+    console.log(JSON.stringify({status: 'PASS', project: result.project, conversation: result.title, role: result.role, capability_gap_confirmed: result.gapConfirmed, message_count: result.messageCount, run_state: result.runState, screenshot: screenshotPath}));
   } finally {
     try { cdp?.close(); } catch {}
     await stopBrowser(browser);

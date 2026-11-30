@@ -91,6 +91,7 @@ const context = {
   EventSource: class { constructor() {} addEventListener() {} close() {} },
 };
 vm.createContext(context);
+document.getElementById('new-capability-gap');
 vm.runInContext(fs.readFileSync('frontend/app.js', 'utf8'), context);
 context.__originalSelectConversation = vm.runInContext('selectConversation', context);
 
@@ -114,6 +115,7 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   assert.strictEqual(elements.get('show-member-form').classList.contains('hidden'), true, 'viewer cannot manage members');
   assert.strictEqual(elements.get('audit-section').classList.contains('hidden'), true, 'viewer cannot read project audit');
   assert.strictEqual(elements.get('archive-project').hidden, true, 'viewer cannot archive project');
+  assert.strictEqual(elements.get('new-capability-gap').disabled, true, 'viewer cannot create capability gaps');
 
   vm.runInContext(`
     state.role = 'editor'; state.run = {runId:'other-run', conversationId:'conversation-1', ownerId:'user-b', targetAgentId:'agent-1', lastEventId:0, partial:''};
@@ -127,13 +129,41 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   assert.strictEqual(elements.get('audit-section').classList.contains('hidden'), false, 'owner can read project audit');
   assert.strictEqual(elements.get('archive-project').hidden, false, 'owner sees archive action');
   assert.strictEqual(elements.get('archive-project').disabled, false, 'owner can archive an active project');
+  assert.strictEqual(elements.get('new-capability-gap').disabled, false, 'owner can create capability gaps');
   vm.runInContext("state.project = {id:'project-1', name:'Project One', status:'archived'}; state.run = null; applyPermissions();", context);
   assert.strictEqual(elements.get('message-input').disabled, true, 'archived project must be read-only');
   assert.strictEqual(elements.get('new-conversation').disabled, true, 'archived project cannot create conversations');
   assert.strictEqual(elements.get('archive-project').disabled, true, 'archived project archive action is disabled');
+  assert.strictEqual(elements.get('new-capability-gap').disabled, true, 'archived project cannot create capability gaps');
   assert.strictEqual(elements.get('audit-section').classList.contains('hidden'), false, 'owner retains audit read after archive');
   assert.strictEqual(elements.get('readonly-note').classList.contains('hidden'), false, 'archived project shows readonly note');
   vm.runInContext("state.project.status = 'active'; applyPermissions();", context);
+  vm.runInContext(`
+    state.role = 'owner'; state.project = {id:'project-1', status:'active'};
+    els.gapCapability.value = 'Frontend engineering'; els.gapDeliverable.value = 'Registration page';
+    els.gapTimeframe.value = 'one week'; els.gapPriority.value = 'high'; els.gapCriteria.value = 'Responsive form works';
+    reloadCapabilityGaps = async () => {}; toast = () => {};
+    api = async (path, options) => { __gapCreateCapture = {path, options}; return {id:'gap-1'}; };
+  `, context);
+  await context.createCapabilityGap({preventDefault() {}});
+  assert.strictEqual(context.__gapCreateCapture.path, '/api/v1/projects/project-1/capability-gaps');
+  assert.strictEqual(JSON.parse(context.__gapCreateCapture.options.body).priority, 'high', 'gap create must submit the selected priority');
+
+  const gapForm = element('gap-form');
+  const gapFields = {
+    capability: {value:'Frontend engineering'}, related_deliverable: {value:'Registration page'},
+    timeframe: {value:'one week'}, priority: {value:'critical'}, acceptance_criteria: {value:'Accessible form works'}
+  };
+  gapForm.querySelector = (selector) => gapFields[selector.match(/name="([^"]+)"/)[1]];
+  vm.runInContext(`api = async (path, options) => { __gapUpdateCapture = {path, options}; return {id:'gap-1'}; };`, context);
+  await context.updateCapabilityGap({preventDefault() {}}, {id:'gap-1', draft_revision:3}, gapForm);
+  assert.strictEqual(context.__gapUpdateCapture.path, '/api/v1/projects/project-1/capability-gaps/gap-1');
+  assert.strictEqual(JSON.parse(context.__gapUpdateCapture.options.body).expected_draft_revision, 3, 'gap update must use optimistic revision');
+
+  vm.runInContext(`api = async (path, options) => { __gapConfirmCapture = {path, options}; return {id:'gap-1'}; }; loadAuditEvents = async () => {};`, context);
+  await context.confirmCapabilityGap({id:'gap-1', draft_revision:4});
+  assert.strictEqual(context.__gapConfirmCapture.path, '/api/v1/projects/project-1/capability-gaps/gap-1/confirm');
+  assert.strictEqual(JSON.parse(context.__gapConfirmCapture.options.body).expected_draft_revision, 4, 'gap confirmation must pin the draft revision');
   vm.runInContext(`
     dispatch({type:'messages.snapshot', items:[{id:'message-store', content:'one'}]});
     dispatch({type:'messages.upsert', message:{id:'message-store', content:'one-updated'}});

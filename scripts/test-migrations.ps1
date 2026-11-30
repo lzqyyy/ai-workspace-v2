@@ -34,8 +34,10 @@ function Assert-Schema {
     $conversationEventsTable = Query-Scalar "SELECT count(*) FROM information_schema.tables WHERE table_name='conversation_events';"
     $conversationEventsMigration = Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='009_conversation_events';"
     $singleActiveMigration = Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='010_single_active_run';"
+    $capabilityGapMigration = Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='011_capability_gap_versions';"
+    $capabilityGapTables = Query-Scalar "SELECT count(*) FROM information_schema.tables WHERE table_name IN ('capability_gaps','capability_gap_versions');"
     $activeRunIndex = Query-Scalar "SELECT count(*) FROM pg_indexes WHERE indexname='ux_runs_one_active_per_conversation' AND indexdef LIKE '%UNIQUE INDEX%' AND indexdef LIKE '%status%';"
-    if ([int]$migrations -lt 10) { throw "expected at least 10 migrations, got $migrations" }
+    if ([int]$migrations -lt 11) { throw "expected at least 11 migrations, got $migrations" }
     if ($projectMigration -ne '1') { throw "007_project_id_required must appear exactly once, got $projectMigration" }
     if ($initiatedNullable -ne 'NO') { throw "runs.initiated_by_user_id must be NOT NULL, got $initiatedNullable" }
     if ($initiatedNullRows -ne '0') { throw "runs.initiated_by_user_id contains $initiatedNullRows NULL rows" }
@@ -43,8 +45,10 @@ function Assert-Schema {
     if ($conversationEventsTable -ne '1') { throw "conversation_events table is missing" }
     if ($conversationEventsMigration -ne '1') { throw "009_conversation_events must appear exactly once, got $conversationEventsMigration" }
     if ($singleActiveMigration -ne '1') { throw "010_single_active_run must appear exactly once, got $singleActiveMigration" }
+    if ($capabilityGapMigration -ne '1') { throw "011_capability_gap_versions must appear exactly once, got $capabilityGapMigration" }
+    if ($capabilityGapTables -ne '2') { throw "capability gap tables are missing" }
     if ($activeRunIndex -ne '1') { throw "ux_runs_one_active_per_conversation is missing" }
-    return [ordered]@{migrations=[int]$migrations; project_id_nullable=$nullable; null_rows=[int]$nullRows; migration_007=$projectMigration; initiated_by_nullable=$initiatedNullable; initiated_by_null_rows=[int]$initiatedNullRows; migration_008=$initiatedMigration; conversation_events_table=[int]$conversationEventsTable; migration_009=$conversationEventsMigration; migration_010=$singleActiveMigration; active_run_index=[int]$activeRunIndex}
+    return [ordered]@{migrations=[int]$migrations; project_id_nullable=$nullable; null_rows=[int]$nullRows; migration_007=$projectMigration; initiated_by_nullable=$initiatedNullable; initiated_by_null_rows=[int]$initiatedNullRows; migration_008=$initiatedMigration; conversation_events_table=[int]$conversationEventsTable; migration_009=$conversationEventsMigration; migration_010=$singleActiveMigration; migration_011=$capabilityGapMigration; capability_gap_tables=[int]$capabilityGapTables; active_run_index=[int]$activeRunIndex}
 }
 
 Push-Location $root

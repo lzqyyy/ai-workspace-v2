@@ -157,6 +157,19 @@
         </div>
       </section>
 
+      <section class="settings-section">
+        <div class="section-head"><div><h3>能力缺口</h3><p>当前草稿与确认版本分开保存；只有 owner 可以编辑和确认。</p></div><button id="new-capability-gap" class="button ghost small" type="button">＋ 新建缺口</button></div>
+        <form id="capability-gap-form" class="gap-form hidden">
+          <label>所缺能力<input id="gap-capability" maxlength="200" required></label>
+          <label>关联交付或任务<input id="gap-deliverable" maxlength="500"></label>
+          <label>时间要求<input id="gap-timeframe" maxlength="200"></label>
+          <label>优先级<select id="gap-priority"><option value="medium">中</option><option value="high">高</option><option value="critical">紧急</option><option value="low">低</option></select></label>
+          <label class="gap-wide">验收标准<textarea id="gap-criteria" maxlength="4000" required></textarea></label>
+          <div class="gap-actions"><button id="cancel-capability-gap" class="button ghost small" type="button">取消</button><button class="button primary small" type="submit">保存草稿</button></div>
+        </form>
+        <div id="capability-gap-list" class="gap-list"></div>
+      </section>
+
       <section id="audit-section" class="settings-section hidden">
         <div class="section-head"><div><h3>审计记录</h3><p>仅 owner 可见；字段已脱敏，不包含消息正文或凭据。</p></div><button id="refresh-audit" class="button ghost small" type="button">刷新</button></div>
         <div id="audit-events" class="settings-list"></div>

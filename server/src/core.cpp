@@ -57,6 +57,16 @@ const char* kProjectAgentColumns =
     "to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), "
     "p.id::text, p.name, p.provider_type, p.model_name";
 
+const char* kCapabilityGapColumns =
+    "g.id::text, g.project_id::text, g.capability, g.related_deliverable, g.timeframe, g.priority, "
+    "g.acceptance_criteria, g.source, g.draft_revision::text, g.confirmed_version::text, "
+    "g.confirmed_draft_revision::text, g.created_by_user_id::text, g.updated_by_user_id::text, "
+    "to_char(g.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), "
+    "to_char(g.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), "
+    "v.version::text, v.draft_revision::text, v.capability, v.related_deliverable, v.timeframe, v.priority, "
+    "v.acceptance_criteria, v.source, v.confirmed_by_user_id::text, "
+    "to_char(v.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')";
+
 Json project_json(PgResult& r, int row)
 {
     return {
@@ -85,6 +95,94 @@ Json project_agent_json(PgResult& r, int row)
                    {"system_prompt", r.get(row, 6)}, {"status", r.get(row, 7)}, {"created_at", r.get(row, 8)},
                    {"model_provider", {{"id", r.get(row, 9)}, {"name", r.get(row, 10)},
                                        {"provider_type", r.get(row, 11)}, {"model_name", r.get(row, 12)}}}}}};
+}
+
+Json capability_gap_json(PgResult& r, int row)
+{
+    const int draft_revision = std::stoi(r.get(row, 8));
+    const int confirmed_version = std::stoi(r.get(row, 9));
+    const int confirmed_draft_revision = std::stoi(r.get(row, 10));
+    Json confirmed = nullptr;
+    if (!r.is_null(row, 15)) {
+        confirmed = {
+            {"version", std::stoi(r.get(row, 15))}, {"draft_revision", std::stoi(r.get(row, 16))},
+            {"capability", r.get(row, 17)},
+            {"related_deliverable", r.is_null(row, 18) ? Json(nullptr) : Json(r.get(row, 18))},
+            {"timeframe", r.is_null(row, 19) ? Json(nullptr) : Json(r.get(row, 19))},
+            {"priority", r.get(row, 20)}, {"acceptance_criteria", r.get(row, 21)},
+            {"source", r.get(row, 22)}, {"confirmed_by_user_id", r.get(row, 23)},
+            {"confirmed_at", r.get(row, 24)}};
+    }
+    return {
+        {"id", r.get(row, 0)}, {"project_id", r.get(row, 1)}, {"capability", r.get(row, 2)},
+        {"related_deliverable", r.is_null(row, 3) ? Json(nullptr) : Json(r.get(row, 3))},
+        {"timeframe", r.is_null(row, 4) ? Json(nullptr) : Json(r.get(row, 4))},
+        {"priority", r.get(row, 5)}, {"acceptance_criteria", r.get(row, 6)}, {"source", r.get(row, 7)},
+        {"state", confirmed_version > 0 && draft_revision == confirmed_draft_revision ? "confirmed" : "draft"},
+        {"draft_revision", draft_revision}, {"confirmed_version", confirmed_version}, {"confirmed", confirmed},
+        {"created_by_user_id", r.get(row, 11)}, {"updated_by_user_id", r.get(row, 12)},
+        {"created_at", r.get(row, 13)}, {"updated_at", r.get(row, 14)}};
+}
+
+struct GapDraftInput {
+    std::string capability;
+    std::optional<std::string> related_deliverable;
+    std::optional<std::string> timeframe;
+    std::string priority;
+    std::string acceptance_criteria;
+};
+
+std::optional<std::string> optional_gap_text(const Json& body, const std::string& field, std::size_t max_length)
+{
+    if (!body.contains(field) || body[field].is_null()) return std::nullopt;
+    if (!body[field].is_string()) throw ServiceError(400, "VALIDATION_FAILED", field + " must be a string or null");
+    const std::string value = trim(body[field].get<std::string>());
+    if (utf8_codepoint_length(value) > max_length)
+        throw ServiceError(400, "VALIDATION_FAILED", field + " is too long");
+    return value.empty() ? std::nullopt : std::optional<std::string>(value);
+}
+
+GapDraftInput parse_gap_draft(const Json& body)
+{
+    GapDraftInput input;
+    input.capability = json_string(body, "capability");
+    input.related_deliverable = optional_gap_text(body, "related_deliverable", 500);
+    input.timeframe = optional_gap_text(body, "timeframe", 200);
+    input.priority = json_string(body, "priority");
+    input.acceptance_criteria = json_string(body, "acceptance_criteria");
+    if (trim(input.capability).empty())
+        throw ServiceError(400, "VALIDATION_FAILED", "capability is required");
+    if (utf8_codepoint_length(input.capability) > 200)
+        throw ServiceError(400, "VALIDATION_FAILED", "capability is too long");
+    if (trim(input.acceptance_criteria).empty())
+        throw ServiceError(400, "VALIDATION_FAILED", "acceptance_criteria is required");
+    if (utf8_codepoint_length(input.acceptance_criteria) > 4000)
+        throw ServiceError(400, "VALIDATION_FAILED", "acceptance_criteria is too long");
+    if (input.priority != "low" && input.priority != "medium" && input.priority != "high" &&
+        input.priority != "critical")
+        throw ServiceError(400, "VALIDATION_FAILED", "priority must be low, medium, high, or critical");
+    return input;
+}
+
+int expected_gap_revision(const Json& body)
+{
+    if (!body.contains("expected_draft_revision") || !body["expected_draft_revision"].is_number_integer())
+        throw ServiceError(400, "VALIDATION_FAILED", "expected_draft_revision must be a positive integer");
+    const int value = body["expected_draft_revision"].get<int>();
+    if (value <= 0)
+        throw ServiceError(400, "VALIDATION_FAILED", "expected_draft_revision must be a positive integer");
+    return value;
+}
+
+Json load_capability_gap(PgSession& session, const std::string& project_id, const std::string& gap_id)
+{
+    auto gap = session.query(
+        std::string("SELECT ") + kCapabilityGapColumns +
+            " FROM capability_gaps g LEFT JOIN capability_gap_versions v "
+            "ON v.gap_id=g.id AND v.version=g.confirmed_version WHERE g.project_id=$1 AND g.id=$2",
+        {project_id, gap_id});
+    if (gap.rows() != 1) throw ServiceError(404, "NOT_FOUND", "capability gap not found");
+    return capability_gap_json(gap, 0);
 }
 
 const char* kConversationColumns =
@@ -120,11 +218,14 @@ bool project_role_allows(std::string_view role, std::string_view action)
     unsigned mask = 0;
     if (action == "project.read" || action == "project.member.list" || action == "project.agent.list" ||
         action == "conversation.list" || action == "conversation.read" || action == "conversation.events" ||
-        action == "message.list" || action == "run.read" || action == "run.events" || action == "agent.read") {
+        action == "message.list" || action == "run.read" || action == "run.events" || action == "agent.read" ||
+        action == "capability_gap.list") {
         mask = 0b111;
     } else if (action == "project.member.add" || action == "project.member.role_change" ||
                action == "project.member.remove" || action == "project.archive" ||
-               action == "project.audit.read" || action == "audit.read") {
+               action == "project.audit.read" || action == "audit.read" ||
+               action == "capability_gap.create" || action == "capability_gap.update" ||
+               action == "capability_gap.confirm") {
         mask = 0b001;
     } else if (action == "project.agent.add" || action == "project.agent.remove" ||
                action == "conversation.create" || action == "message.send" ||
@@ -141,7 +242,9 @@ bool project_action_changes_state(std::string_view action)
            action == "project.member.remove" || action == "project.agent.add" ||
            action == "project.agent.remove" || action == "project.archive" ||
            action == "conversation.create" || action == "message.send" ||
-           action == "run.retry" || action == "run.cancel" || action == "agent.use";
+           action == "run.retry" || action == "run.cancel" || action == "agent.use" ||
+           action == "capability_gap.create" || action == "capability_gap.update" ||
+           action == "capability_gap.confirm";
 }
 
 void require_active_project(PgSession& session, const std::string& project_id)
@@ -517,14 +620,19 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
         "'conversation_id',ae.metadata_jsonb->'conversation_id',"
         "'source_run_id',ae.metadata_jsonb->'source_run_id',"
         "'initiated_by_user_id',ae.metadata_jsonb->'initiated_by_user_id',"
-        "'removed_agent_count',ae.metadata_jsonb->'removed_agent_count'))::text, "
+        "'removed_agent_count',ae.metadata_jsonb->'removed_agent_count',"
+        "'draft_revision',ae.metadata_jsonb->'draft_revision',"
+        "'from_draft_revision',ae.metadata_jsonb->'from_draft_revision',"
+        "'version',ae.metadata_jsonb->'version'))::text, "
         "to_char(ae.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') "
         "FROM audit_events ae WHERE "
         "(ae.resource_type='project' AND ae.resource_id=$1::text) OR "
         "(ae.resource_type='conversation' AND EXISTS (SELECT 1 FROM conversations c "
         "WHERE c.id::text=ae.resource_id AND c.project_id=$1::uuid)) OR "
         "(ae.resource_type='run' AND EXISTS (SELECT 1 FROM runs r JOIN conversations c ON c.id=r.conversation_id "
-        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid)) "
+        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid)) OR "
+        "(ae.resource_type='capability_gap' AND EXISTS (SELECT 1 FROM capability_gaps g "
+        "WHERE g.id::text=ae.resource_id AND g.project_id=$1::uuid)) "
         "ORDER BY ae.created_at DESC,ae.id DESC LIMIT $2::int",
         {project_id, std::to_string(limit)});
     Json items = Json::array();
@@ -740,6 +848,139 @@ void CoreService::removeProjectAgent(const std::string& user_id, const std::stri
         audit(s, "user", user_id, "project.agent.remove", "project", project_id, "success", request_id,
               {{"agent_id", agent_id}});
         s.commit();
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+Json CoreService::listCapabilityGaps(const std::string& user_id, const std::string& project_id,
+                                     const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    auto s = db_.session();
+    requireProjectRole(s, project_id, user_id, false, "capability_gap.list", request_id);
+    auto gaps = s.query(
+        std::string("SELECT ") + kCapabilityGapColumns +
+            " FROM capability_gaps g LEFT JOIN capability_gap_versions v "
+            "ON v.gap_id=g.id AND v.version=g.confirmed_version "
+            "WHERE g.project_id=$1 ORDER BY g.created_at,g.id",
+        {project_id});
+    Json items = Json::array();
+    for (int row = 0; row < gaps.rows(); ++row) items.push_back(capability_gap_json(gaps, row));
+    return {{"items", items}};
+}
+
+Json CoreService::createCapabilityGap(const std::string& user_id, const std::string& project_id,
+                                      const Json& body, const std::string& request_id)
+{
+    require_allowed_fields(body, {"capability", "related_deliverable", "timeframe", "priority",
+                                  "acceptance_criteria"});
+    require_uuid(project_id, "project_id");
+    const GapDraftInput input = parse_gap_draft(body);
+    const std::string gap_id = uuid4();
+    auto s = db_.session();
+    s.begin();
+    try {
+        requireProjectRole(s, project_id, user_id, true, "capability_gap.create", request_id);
+        require_active_project(s, project_id);
+        s.query(
+            "INSERT INTO capability_gaps(id,project_id,capability,related_deliverable,timeframe,priority,"
+            "acceptance_criteria,created_by_user_id,updated_by_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)",
+            {gap_id, project_id, input.capability, input.related_deliverable, input.timeframe, input.priority,
+             input.acceptance_criteria, user_id});
+        audit(s, "user", user_id, "capability_gap.create", "capability_gap", gap_id, "success", request_id,
+              {{"project_id", project_id}, {"draft_revision", 1}});
+        Json result = load_capability_gap(s, project_id, gap_id);
+        s.commit();
+        return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+Json CoreService::updateCapabilityGap(const std::string& user_id, const std::string& project_id,
+                                      const std::string& gap_id, const Json& body,
+                                      const std::string& request_id)
+{
+    require_allowed_fields(body, {"capability", "related_deliverable", "timeframe", "priority",
+                                  "acceptance_criteria", "expected_draft_revision"});
+    require_uuid(project_id, "project_id");
+    require_uuid(gap_id, "gap_id");
+    const GapDraftInput input = parse_gap_draft(body);
+    const int expected_revision = expected_gap_revision(body);
+    auto s = db_.session();
+    s.begin();
+    try {
+        requireProjectRole(s, project_id, user_id, true, "capability_gap.update", request_id);
+        require_active_project(s, project_id);
+        auto current = s.query(
+            "SELECT draft_revision::text FROM capability_gaps WHERE project_id=$1 AND id=$2 FOR UPDATE",
+            {project_id, gap_id});
+        if (current.rows() != 1) throw ServiceError(404, "NOT_FOUND", "capability gap not found");
+        if (std::stoi(current.get(0, 0)) != expected_revision)
+            throw ServiceError(409, "CONFLICT", "capability gap draft has changed");
+        const int next_revision = expected_revision + 1;
+        s.query(
+            "UPDATE capability_gaps SET capability=$1,related_deliverable=$2,timeframe=$3,priority=$4,"
+            "acceptance_criteria=$5,draft_revision=$6,updated_by_user_id=$7,updated_at=now() "
+            "WHERE project_id=$8 AND id=$9",
+            {input.capability, input.related_deliverable, input.timeframe, input.priority,
+             input.acceptance_criteria, std::to_string(next_revision), user_id, project_id, gap_id});
+        audit(s, "user", user_id, "capability_gap.update", "capability_gap", gap_id, "success", request_id,
+              {{"project_id", project_id}, {"from_draft_revision", expected_revision},
+               {"draft_revision", next_revision}});
+        Json result = load_capability_gap(s, project_id, gap_id);
+        s.commit();
+        return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+Json CoreService::confirmCapabilityGap(const std::string& user_id, const std::string& project_id,
+                                       const std::string& gap_id, const Json& body,
+                                       const std::string& request_id)
+{
+    require_allowed_fields(body, {"expected_draft_revision"});
+    require_uuid(project_id, "project_id");
+    require_uuid(gap_id, "gap_id");
+    const int expected_revision = expected_gap_revision(body);
+    auto s = db_.session();
+    s.begin();
+    try {
+        requireProjectRole(s, project_id, user_id, true, "capability_gap.confirm", request_id);
+        require_active_project(s, project_id);
+        auto current = s.query(
+            "SELECT draft_revision::text,confirmed_version::text,confirmed_draft_revision::text "
+            "FROM capability_gaps WHERE project_id=$1 AND id=$2 FOR UPDATE",
+            {project_id, gap_id});
+        if (current.rows() != 1) throw ServiceError(404, "NOT_FOUND", "capability gap not found");
+        const int draft_revision = std::stoi(current.get(0, 0));
+        const int confirmed_version = std::stoi(current.get(0, 1));
+        const int confirmed_draft_revision = std::stoi(current.get(0, 2));
+        if (draft_revision != expected_revision)
+            throw ServiceError(409, "CONFLICT", "capability gap draft has changed");
+        if (confirmed_version == 0 || confirmed_draft_revision != draft_revision) {
+            const int next_version = confirmed_version + 1;
+            s.query(
+                "INSERT INTO capability_gap_versions(gap_id,version,draft_revision,capability,related_deliverable,"
+                "timeframe,priority,acceptance_criteria,source,confirmed_by_user_id) "
+                "SELECT id,$1,draft_revision,capability,related_deliverable,timeframe,priority,acceptance_criteria,"
+                "source,$2 FROM capability_gaps WHERE project_id=$3 AND id=$4",
+                {std::to_string(next_version), user_id, project_id, gap_id});
+            s.query(
+                "UPDATE capability_gaps SET confirmed_version=$1,confirmed_draft_revision=draft_revision,"
+                "updated_at=now() WHERE project_id=$2 AND id=$3",
+                {std::to_string(next_version), project_id, gap_id});
+            audit(s, "user", user_id, "capability_gap.confirm", "capability_gap", gap_id, "success", request_id,
+                  {{"project_id", project_id}, {"version", next_version}, {"draft_revision", draft_revision}});
+        }
+        Json result = load_capability_gap(s, project_id, gap_id);
+        s.commit();
+        return result;
     } catch (...) {
         s.rollback();
         throw;

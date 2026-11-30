@@ -52,6 +52,7 @@
 | T0-20261126 实时状态与 gap 恢复 | WEB/QA | DONE | S1+P0+T0：原生 JS 最小 store/reducer、Run/Conversation seq gap 快照恢复、重复事件去重；Docker 全量、前端状态和双浏览器 2H+2A PASS；见 `docs/handoffs/T0-20261126-realtime-state-gap.md` |
 | MVP-CLOSEOUT-20261126 Run Owner 与 retry 目标 | CORE/WEB/QA | DONE | Run 响应增加推导 `agent_owner_id`；新增 GET Run；发送/retry 响应返回真实 `target_agent_id`；前端 retry 使用服务端目标 Agent；Docker 全量 PASS；见 `docs/handoffs/MVP-CLOSEOUT-20261126-run-owner-retry.md` |
 | MVP-CLOSEOUT-20261126 Query Integrity | CORE/WEB/QA | DONE | DB1+PG1+Q1+R1：010 唯一索引、消息分页、RunEvent 上限、查询完整性；Docker 全量/浏览器/health/lease PASS；MVP-45 不纳入本次 P0；见 `docs/handoffs/MVP-CLOSEOUT-20261126-query-integrity.md` |
+| M2-H05-20261130 缺口草稿、确认及版本 | CORE/WEB | DONE | P1+T1：owner-only 写入与确认；当前草稿、不可变确认版本、审计和缺口卡 UI；T2 草稿修订历史后置 |
 
 ## Gate 结果
 

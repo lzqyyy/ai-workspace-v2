@@ -46,6 +46,14 @@ public:
                          const std::string& request_id);
     void removeProjectAgent(const std::string& user_id, const std::string& project_id, const std::string& agent_id,
                             const std::string& request_id);
+    Json listCapabilityGaps(const std::string& user_id, const std::string& project_id,
+                            const std::string& request_id);
+    Json createCapabilityGap(const std::string& user_id, const std::string& project_id, const Json& body,
+                             const std::string& request_id);
+    Json updateCapabilityGap(const std::string& user_id, const std::string& project_id,
+                             const std::string& gap_id, const Json& body, const std::string& request_id);
+    Json confirmCapabilityGap(const std::string& user_id, const std::string& project_id,
+                              const std::string& gap_id, const Json& body, const std::string& request_id);
     Json listConversations(const std::string& user_id, const std::string& request_id);
     Json listProjectConversations(const std::string& user_id, const std::string& project_id,
                                   const std::string& request_id);

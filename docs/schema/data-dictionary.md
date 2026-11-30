@@ -29,3 +29,12 @@
 - 不建立 `conversation_members`；Project 成员默认可见全部 Conversation。
 - Agent owner 必须是 Project member；只有 owner 自己能把自己的 Agent 加入 Project。
 - 一个 Conversation 同时最多一个 `queued/running` Run；Package C 通过 Project + Conversation 行锁、active Run 检查和 409 返回实现该不变量，不依赖裸唯一约束。
+# MVP 2.0 能力缺口表
+
+## capability_gaps
+
+保存一份当前可编辑草稿。`draft_revision` 用于乐观锁；`confirmed_version` 和 `confirmed_draft_revision` 指向最近一次确认状态。草稿内容与确认快照分离。
+
+## capability_gap_versions
+
+保存不可变确认快照，主键为 `(gap_id, version)`。后续匹配结果引用该键，候选沟通另存实际授权展示快照。T2 草稿修订历史不在本表保存。

@@ -19,7 +19,11 @@ const els = {
   retryButton: $('retry-button'), composerHint: $('composer-hint'), readonlyNote: $('readonly-note'), agentDialog: $('agent-dialog'),
   agentForm: $('agent-form'), agentName: $('agent-name'), agentPrompt: $('agent-prompt'), agentError: $('agent-error'),
   agentSubmit: $('agent-submit'), archiveProject: $('archive-project'), auditSection: $('audit-section'),
-  auditEvents: $('audit-events'), refreshAudit: $('refresh-audit'), toast: $('toast')
+  auditEvents: $('audit-events'), refreshAudit: $('refresh-audit'), newCapabilityGap: $('new-capability-gap'),
+  capabilityGapForm: $('capability-gap-form'), capabilityGapList: $('capability-gap-list'),
+  gapCapability: $('gap-capability'), gapDeliverable: $('gap-deliverable'), gapTimeframe: $('gap-timeframe'),
+  gapPriority: $('gap-priority'), gapCriteria: $('gap-criteria'), cancelCapabilityGap: $('cancel-capability-gap'),
+  toast: $('toast')
 };
 
 let state = {
@@ -27,7 +31,8 @@ let state = {
   conversations: [], activeConversation: null, messages: [], targetAgentId: null, run: null, eventSource: null,
   conversationEventSource: null, conversationStreamOpen: false, conversationEventCursor: 0, conversationEventCursorTrusted: false, conversationEventResyncingId: null,
   lastRunId: null, lastRunOwnerId: null, terminalRuns: new Set(), retrying: false, sending: false,
-  cancelling: false, retryVisible: false, pollTimer: null, messageLoadSeq: 0, toastTimer: null
+  cancelling: false, retryVisible: false, pollTimer: null, messageLoadSeq: 0, toastTimer: null,
+  capabilityGaps: []
 };
 
 function domainReducer(current, action) {
@@ -149,6 +154,7 @@ function applyPermissions() {
   els.auditSection.classList.toggle('hidden', !hasProject || state.role !== 'owner');
   els.archiveProject.hidden = !hasProject || state.role !== 'owner';
   els.archiveProject.disabled = !projectActive();
+  els.newCapabilityGap.disabled = !canManage();
   els.archiveProject.textContent = archived ? 'Project 已归档' : '归档 Project';
   els.messageInput.placeholder = archived ? 'Project 已归档，只读查看历史' : viewer ? '当前为 viewer，只读查看共享会话' : state.run ? '当前已有运行中的任务' : '输入消息，Enter 发送，Shift + Enter 换行';
   if (archived) els.composerHint.textContent = 'Project 已归档 · 只读历史';
@@ -196,23 +202,24 @@ function renderProjectSelect() {
 function resetProjectSelection() {
   closeConversationStream();
   closeRunStream(); dispatch({type:'run.clear'});
-  state.project = null; state.role = null; state.members = []; dispatch({type:'agents.snapshot', items:[]}); dispatch({type:'conversations.snapshot', items:[]}); dispatch({type:'messages.snapshot', items:[]});
+  state.project = null; state.role = null; state.members = []; state.capabilityGaps = []; dispatch({type:'agents.snapshot', items:[]}); dispatch({type:'conversations.snapshot', items:[]}); dispatch({type:'messages.snapshot', items:[]});
   state.activeConversation = null; dispatch({type:'targetAgent.set', agentId:null}); els.projectName.textContent = '未选择 Project';
   els.projectDescription.textContent = '创建或加入 Project 后开始协作'; els.roleBadge.textContent = '—'; els.roleBadge.className = 'role-badge';
-  els.userRole.textContent = '未加入 Project'; renderConversations(); renderAgents(); renderMembers(); renderProjectAgents(); clearConversationView(); applyPermissions();
+  els.userRole.textContent = '未加入 Project'; renderConversations(); renderAgents(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); clearConversationView(); applyPermissions();
 }
 async function selectProject(projectId) {
   if (!projectId) return;
   closeConversationStream();
   closeRunStream(); dispatch({type:'run.clear'});
   const encoded = encodeURIComponent(projectId);
-  const [project, members, agents, conversations] = await Promise.all([
+  const [project, members, agents, conversations, gaps] = await Promise.all([
     api(`/api/v1/projects/${encoded}`), api(`/api/v1/projects/${encoded}/members`),
-    api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`)
+    api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`),
+    api(`/api/v1/projects/${encoded}/capability-gaps`)
   ]);
-  state.project = project; state.members = members.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []});
+  state.project = project; state.members = members.items || []; state.capabilityGaps = gaps.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []});
   state.role = currentMember()?.role || null; localStorage.setItem('workspace.projectId', project.id);
-  renderProjectSelect(); renderProjectHeader(); renderMembers(); renderProjectAgents(); renderAgents(); renderConversations(); applyPermissions(); startPolling();
+  renderProjectSelect(); renderProjectHeader(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); renderAgents(); renderConversations(); applyPermissions(); startPolling();
   const rememberedConversation = localStorage.getItem(`workspace.conversation.${project.id}`);
   const conversation = state.conversations.find((item) => item.id === rememberedConversation) || state.conversations[0];
   if (conversation) await selectConversation(conversation.id); else clearConversationView();
@@ -257,6 +264,62 @@ function renderProjectAgents() {
     row.append(main, actions); els.projectAgentList.append(row);
   }
   renderOwnedAgentOptions();
+}
+function capabilityGapControl(labelText, name, value, kind = 'input') {
+  const label = document.createElement('label'); label.textContent = labelText;
+  let control;
+  if (kind === 'select') {
+    control = document.createElement('select');
+    for (const [optionValue, text] of [['low', '低'], ['medium', '中'], ['high', '高'], ['critical', '紧急']]) {
+      const option = document.createElement('option'); option.value = optionValue; option.textContent = text;
+      option.selected = optionValue === value; control.append(option);
+    }
+  } else control = document.createElement(kind);
+  control.name = name; control.value = value || ''; control.disabled = !canManage();
+  if (name === 'capability') control.maxLength = 200;
+  if (name === 'related_deliverable') control.maxLength = 500;
+  if (name === 'timeframe') control.maxLength = 200;
+  if (name === 'acceptance_criteria') { control.maxLength = 4000; label.className = 'gap-wide'; }
+  label.append(control); return label;
+}
+function capabilityGapPayload(form) {
+  return {
+    capability: form.querySelector('[name="capability"]').value.trim(),
+    related_deliverable: form.querySelector('[name="related_deliverable"]').value.trim() || null,
+    timeframe: form.querySelector('[name="timeframe"]').value.trim() || null,
+    priority: form.querySelector('[name="priority"]').value,
+    acceptance_criteria: form.querySelector('[name="acceptance_criteria"]').value.trim()
+  };
+}
+function renderCapabilityGaps() {
+  els.capabilityGapList.replaceChildren();
+  if (!state.capabilityGaps.length) {
+    const empty = document.createElement('div'); empty.className = 'gap-empty'; empty.textContent = '暂无能力缺口。owner 可以先人工补录一张草稿。';
+    els.capabilityGapList.append(empty); return;
+  }
+  for (const gap of state.capabilityGaps) {
+    const form = document.createElement('form'); form.className = 'gap-card';
+    const head = document.createElement('div'); head.className = 'gap-card-head';
+    const title = document.createElement('strong'); title.textContent = gap.capability;
+    const status = document.createElement('small'); status.textContent = gap.state === 'confirmed'
+      ? `已确认 V${gap.confirmed_version}` : `草稿 r${gap.draft_revision}${gap.confirmed_version ? ` · 最近确认 V${gap.confirmed_version}` : ''}`;
+    head.append(title, status);
+    form.append(head,
+      capabilityGapControl('所缺能力', 'capability', gap.capability),
+      capabilityGapControl('关联交付或任务', 'related_deliverable', gap.related_deliverable),
+      capabilityGapControl('时间要求', 'timeframe', gap.timeframe),
+      capabilityGapControl('优先级', 'priority', gap.priority, 'select'),
+      capabilityGapControl('验收标准', 'acceptance_criteria', gap.acceptance_criteria, 'textarea'));
+    const actions = document.createElement('div'); actions.className = 'gap-actions';
+    const match = document.createElement('button'); match.type = 'button'; match.className = 'button ghost small'; match.textContent = '找协作者';
+    match.disabled = !canManage() || gap.state !== 'confirmed'; match.addEventListener('click', () => selectGapForMatching(gap));
+    const confirm = document.createElement('button'); confirm.type = 'button'; confirm.className = 'button ghost small'; confirm.textContent = gap.state === 'confirmed' ? '已确认' : '确认版本';
+    confirm.disabled = !canManage() || gap.state === 'confirmed'; confirm.addEventListener('click', () => confirmCapabilityGap(gap));
+    const save = document.createElement('button'); save.type = 'submit'; save.className = 'button primary small'; save.textContent = '保存草稿'; save.disabled = !canManage();
+    actions.append(match, confirm, save); form.append(actions);
+    form.addEventListener('submit', (event) => updateCapabilityGap(event, gap, form));
+    els.capabilityGapList.append(form);
+  }
 }
 function renderOwnedAgentOptions() {
   els.ownedAgentSelect.replaceChildren();
@@ -636,9 +699,56 @@ async function createProject(event) {
 }
 function openProjectSettings() {
   if (!state.project) return; els.settingsError.textContent = ''; els.memberForm.classList.add('hidden');
-  renderMembers(); renderProjectAgents();
+  els.capabilityGapForm.classList.add('hidden'); renderMembers(); renderProjectAgents(); renderCapabilityGaps();
   if (state.role === 'owner') loadAuditEvents();
   els.projectSettingsDialog.showModal();
+}
+function openCapabilityGapForm() {
+  if (!canManage()) return;
+  els.gapCapability.value = ''; els.gapDeliverable.value = ''; els.gapTimeframe.value = '';
+  els.gapPriority.value = 'medium'; els.gapCriteria.value = ''; els.capabilityGapForm.classList.remove('hidden');
+  els.gapCapability.focus();
+}
+async function reloadCapabilityGaps() {
+  if (!state.project) return;
+  const data = await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/capability-gaps`);
+  state.capabilityGaps = data.items || []; renderCapabilityGaps(); applyPermissions();
+}
+async function createCapabilityGap(event) {
+  event.preventDefault(); if (!canManage()) return; els.settingsError.textContent = '';
+  try {
+    await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/capability-gaps`, {
+      method: 'POST', body: JSON.stringify({
+        capability: els.gapCapability.value.trim(), related_deliverable: els.gapDeliverable.value.trim() || null,
+        timeframe: els.gapTimeframe.value.trim() || null, priority: els.gapPriority.value,
+        acceptance_criteria: els.gapCriteria.value.trim()
+      })
+    });
+    els.capabilityGapForm.classList.add('hidden'); await reloadCapabilityGaps(); toast('缺口草稿已保存');
+  } catch (error) { els.settingsError.textContent = error.message; }
+}
+async function updateCapabilityGap(event, gap, form) {
+  event.preventDefault(); if (!canManage()) return; els.settingsError.textContent = '';
+  try {
+    await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/capability-gaps/${encodeURIComponent(gap.id)}`, {
+      method: 'PATCH', body: JSON.stringify({...capabilityGapPayload(form), expected_draft_revision: gap.draft_revision})
+    });
+    await reloadCapabilityGaps(); toast('缺口草稿已更新');
+  } catch (error) { els.settingsError.textContent = error.message; await reloadCapabilityGaps(); }
+}
+async function confirmCapabilityGap(gap) {
+  if (!canManage()) return; els.settingsError.textContent = '';
+  try {
+    await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/capability-gaps/${encodeURIComponent(gap.id)}/confirm`, {
+      method: 'POST', body: JSON.stringify({expected_draft_revision: gap.draft_revision})
+    });
+    await reloadCapabilityGaps(); if (state.role === 'owner') await loadAuditEvents(); toast('缺口版本已确认');
+  } catch (error) { els.settingsError.textContent = error.message; await reloadCapabilityGaps(); }
+}
+function selectGapForMatching(gap) {
+  if (!canManage() || gap.state !== 'confirmed') return;
+  localStorage.setItem(`workspace.matchingGap.${state.project.id}`, JSON.stringify({gap_id:gap.id, version:gap.confirmed_version}));
+  toast(`已选择确认版本 V${gap.confirmed_version}，候选匹配将在 H08 接入`);
 }
 async function loadAuditEvents() {
   if (!state.project || state.role !== 'owner') return;
@@ -674,9 +784,9 @@ async function archiveCurrentProject() {
 }
 async function refreshProjectData() {
   if (!state.project) return; const encoded = encodeURIComponent(state.project.id);
-  const [members, agents, conversations] = await Promise.all([api(`/api/v1/projects/${encoded}/members`), api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`)]);
-  state.members = members.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []}); state.role = currentMember()?.role || null;
-  renderProjectHeader(); renderMembers(); renderProjectAgents(); renderAgents(); renderConversations(); applyPermissions();
+  const [members, agents, conversations, gaps] = await Promise.all([api(`/api/v1/projects/${encoded}/members`), api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`), api(`/api/v1/projects/${encoded}/capability-gaps`)]);
+  state.members = members.items || []; state.capabilityGaps = gaps.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []}); state.role = currentMember()?.role || null;
+  renderProjectHeader(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); renderAgents(); renderConversations(); applyPermissions();
 }
 async function addMember(event) {
   event.preventDefault(); els.settingsError.textContent = '';
@@ -718,6 +828,8 @@ function bindEvents() {
   els.agentForm.addEventListener('submit', createAgent); els.memberForm.addEventListener('submit', addMember);
   els.showMemberForm.addEventListener('click', () => els.memberForm.classList.toggle('hidden')); els.addOwnedAgent.addEventListener('click', addOwnedAgent);
   els.archiveProject.addEventListener('click', archiveCurrentProject); els.refreshAudit.addEventListener('click', loadAuditEvents);
+  els.newCapabilityGap.addEventListener('click', openCapabilityGapForm); els.capabilityGapForm.addEventListener('submit', createCapabilityGap);
+  els.cancelCapabilityGap.addEventListener('click', () => els.capabilityGapForm.classList.add('hidden'));
   els.cancelButton.addEventListener('click', cancelRun); els.retryButton.addEventListener('click', retryRun);
   els.emptyAction.addEventListener('click', () => { if (!state.project) openProjectDialog(); else if (!state.projectAgents.length || !canWrite()) openProjectSettings(); else createConversation(); });
   els.agentSelect.addEventListener('change', () => { dispatch({type:'targetAgent.set', agentId:els.agentSelect.value}); if (state.project) localStorage.setItem(`workspace.targetAgent.${state.project.id}`, state.targetAgentId); applyPermissions(); });

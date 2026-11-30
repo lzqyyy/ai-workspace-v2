@@ -75,6 +75,80 @@ def main() -> int:
     project_id = project["id"]
     assert project["created_by_user_id"] == owner_user["id"] and project["status"] == "active"
 
+    gap_path = f"/api/v1/projects/{project_id}/capability-gaps"
+    gap = owner.request(
+        "POST",
+        gap_path,
+        {
+            "capability": "Frontend development",
+            "related_deliverable": "Competition registration page",
+            "timeframe": "within two weeks",
+            "priority": "high",
+            "acceptance_criteria": "A responsive form can be submitted successfully",
+        },
+    )
+    gap_id = gap["id"]
+    assert gap["state"] == "draft" and gap["draft_revision"] == 1
+    assert gap["confirmed_version"] == 0 and gap["confirmed"] is None and gap["source"] == "manual"
+    expect_error(member, "GET", gap_path, 403, "FORBIDDEN")
+    expect_error(
+        owner,
+        "POST",
+        gap_path,
+        400,
+        "VALIDATION_FAILED",
+        {"capability": "Design", "priority": "urgent", "acceptance_criteria": "Review passes"},
+    )
+
+    confirmed_v1 = owner.request(
+        "POST", f"{gap_path}/{gap_id}/confirm", {"expected_draft_revision": 1}
+    )
+    assert confirmed_v1["state"] == "confirmed" and confirmed_v1["confirmed_version"] == 1
+    assert confirmed_v1["confirmed"]["version"] == 1
+    assert confirmed_v1["confirmed"]["capability"] == "Frontend development"
+    repeated_confirmation = owner.request(
+        "POST", f"{gap_path}/{gap_id}/confirm", {"expected_draft_revision": 1}
+    )
+    assert repeated_confirmation["confirmed_version"] == 1
+
+    updated_gap = owner.request(
+        "PATCH",
+        f"{gap_path}/{gap_id}",
+        {
+            "capability": "Frontend engineering",
+            "related_deliverable": "Competition registration page",
+            "timeframe": "within one week",
+            "priority": "critical",
+            "acceptance_criteria": "A responsive and accessible form can be submitted successfully",
+            "expected_draft_revision": 1,
+        },
+    )
+    assert updated_gap["state"] == "draft" and updated_gap["draft_revision"] == 2
+    assert updated_gap["confirmed_version"] == 1
+    assert updated_gap["confirmed"]["capability"] == "Frontend development"
+    expect_error(
+        owner,
+        "PATCH",
+        f"{gap_path}/{gap_id}",
+        409,
+        "CONFLICT",
+        {
+            "capability": "Stale overwrite",
+            "related_deliverable": None,
+            "timeframe": None,
+            "priority": "low",
+            "acceptance_criteria": "Must be rejected",
+            "expected_draft_revision": 1,
+        },
+    )
+    confirmed_v2 = owner.request(
+        "POST", f"{gap_path}/{gap_id}/confirm", {"expected_draft_revision": 2}
+    )
+    assert confirmed_v2["confirmed_version"] == 2
+    assert confirmed_v2["confirmed"]["capability"] == "Frontend engineering"
+    listed_gap = owner.request("GET", gap_path)["items"][0]
+    assert listed_gap["id"] == gap_id and listed_gap["confirmed"]["version"] == 2
+
     owner_projects = owner.request("GET", "/api/v1/projects")["items"]
     assert any(item["id"] == project_id for item in owner_projects)
     assert not any(item["id"] == project_id for item in member.request("GET", "/api/v1/projects")["items"])
@@ -92,6 +166,15 @@ def main() -> int:
         {"user_id": member_user["id"], "role": "viewer"},
     )
     assert added["role"] == "viewer" and added["user_id"] == member_user["id"]
+    assert member.request("GET", gap_path)["items"][0]["id"] == gap_id
+    expect_error(
+        member,
+        "POST",
+        gap_path,
+        403,
+        "FORBIDDEN",
+        {"capability": "Design", "priority": "medium", "acceptance_criteria": "Review passes"},
+    )
     assert member.request("GET", f"/api/v1/projects/{project_id}")["id"] == project_id
     members = member.request("GET", f"/api/v1/projects/{project_id}/members")["items"]
     assert {item["role"] for item in members} == {"owner", "viewer"}
@@ -127,6 +210,29 @@ def main() -> int:
         "PATCH", f"/api/v1/projects/{project_id}/members/{member_user['id']}", {"role": "editor"}
     )
     assert promoted["role"] == "editor"
+    expect_error(
+        member,
+        "PATCH",
+        f"{gap_path}/{gap_id}",
+        403,
+        "FORBIDDEN",
+        {
+            "capability": "Editor overwrite",
+            "related_deliverable": None,
+            "timeframe": None,
+            "priority": "medium",
+            "acceptance_criteria": "Must be rejected",
+            "expected_draft_revision": 2,
+        },
+    )
+    expect_error(
+        member,
+        "POST",
+        f"{gap_path}/{gap_id}/confirm",
+        403,
+        "FORBIDDEN",
+        {"expected_draft_revision": 2},
+    )
     expect_error(member, "GET", f"/api/v1/projects/{project_id}/audit-events", 403, "FORBIDDEN")
     member_project_agent = member.request(
         "POST", f"/api/v1/projects/{project_id}/agents", {"agent_id": member_agent["id"]}
@@ -189,6 +295,12 @@ def main() -> int:
         {"name": f"Archive Project {uuid.uuid4().hex[:8]}", "description": "Soft close acceptance"},
     )
     archive_project_id = archive_project["id"]
+    archive_gap_path = f"/api/v1/projects/{archive_project_id}/capability-gaps"
+    archive_gap = owner.request(
+        "POST",
+        archive_gap_path,
+        {"capability": "Archived gap", "priority": "medium", "acceptance_criteria": "History remains readable"},
+    )
     archive_conversation = None
     expect_error(member, "POST", f"/api/v1/projects/{archive_project_id}/archive", 403, "FORBIDDEN")
 
@@ -218,6 +330,23 @@ def main() -> int:
     repeated_archive = owner.request("POST", f"/api/v1/projects/{archive_project_id}/archive")
     assert repeated_archive["status"] == "archived", repeated_archive
     assert owner.request("GET", f"/api/v1/projects/{archive_project_id}")["status"] == "archived"
+    assert owner.request("GET", archive_gap_path)["items"][0]["id"] == archive_gap["id"]
+    expect_error(
+        owner,
+        "POST",
+        archive_gap_path,
+        409,
+        "CONFLICT",
+        {"capability": "Blocked", "priority": "medium", "acceptance_criteria": "Blocked"},
+    )
+    expect_error(
+        owner,
+        "POST",
+        f"{archive_gap_path}/{archive_gap['id']}/confirm",
+        409,
+        "CONFLICT",
+        {"expected_draft_revision": 1},
+    )
     assert owner.request("GET", f"/api/v1/projects/{archive_project_id}/members")["items"]
     assert any(
         item["agent_id"] == owner_agent["id"]
@@ -291,6 +420,11 @@ def main() -> int:
     for item in archive_audit["items"]:
         assert not (sensitive_keys & {key.lower() for key in item.get("metadata", {})}), item
 
+    owner_audit = member.request("GET", f"/api/v1/projects/{project_id}/audit-events?limit=100")
+    assert {"capability_gap.create", "capability_gap.update", "capability_gap.confirm"} <= {
+        item["action"] for item in owner_audit["items"]
+    }
+
     legacy_conversation = member.request(
         "POST",
         "/api/v1/conversations",
@@ -326,6 +460,7 @@ def main() -> int:
         "owner_manage_members": True,
         "editor_agent_self_service": True,
         "last_owner_guard": True,
+        "capability_gap_p1_t1": True,
     }
     report_path = os.environ.get("PROJECT_TEST_REPORT")
     if report_path:

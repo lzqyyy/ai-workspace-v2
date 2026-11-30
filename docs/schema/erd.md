@@ -1,7 +1,7 @@
 # 数据库 ER 设计 V1.1.0
 
 - 数据库：PostgreSQL 16+
-- 迁移：`db/migrations/001_init.sql` 至 `010_single_active_run.sql`
+- 迁移：`db/migrations/001_init.sql` 至 `011_capability_gap_versions.sql`
 - 唯一业务写入者：C++ Core
 - Worker 禁止连接 PostgreSQL
 
@@ -17,6 +17,10 @@ erDiagram
     users ||--o{ agents : owns
     users ||--o{ conversations : creates
     projects ||--o{ conversations : groups
+    projects ||--o{ capability_gaps : identifies
+    capability_gaps ||--o{ capability_gap_versions : confirms
+    users ||--o{ capability_gaps : edits
+    users ||--o{ capability_gap_versions : confirms
     users ||--o{ sessions : authenticates
     model_providers ||--o{ agents : configures
     agents ||--o{ conversations : historical_default
@@ -45,6 +49,7 @@ erDiagram
 - `messages.client_request_id` 按 `(conversation_id, sender_id, client_request_id)` 唯一，不同用户可使用相同客户端请求 ID；同一用户重复请求返回原消息和 Run。
 - `runs.initiated_by_user_id` 表示实际发起或重试该 Run 的用户；`trigger_message_id` 保留不可变的原始触发消息。历史 Run 按触发消息作者回填。
 - Project 内一个用户只有一个角色；至少一个 `owner` 由应用事务保证。不能移除或降级最后一个 owner。
+- Project owner 独占能力缺口写入与确认；成员可读。当前草稿使用 `draft_revision` 乐观锁，确认版本以 `(gap_id, version)` 保持不可变引用。
 - Agent 继续由 `agents.owner_id` 拥有；加入 Project 不转让所有权。Agent owner 必须是 Project 成员，且只有 owner 自己能执行加入操作。
 - 一个用户消息、Run、Job 在同一事务创建。
 - 每个 Run 恰好一个 Job；重试创建新 Run，不复用旧 Job。
@@ -62,7 +67,7 @@ erDiagram
 - 写入 owner 成员关系与 Project Agent 映射；
 - 回填 `conversations.project_id`。
 
-工程包 C 的 `007_conversation_project_required.sql` 在兼容 Conversation 写入已切换为始终提供 `project_id` 后，将 `conversations.project_id` 收紧为 `NOT NULL`。`008_run_initiated_by.sql` 新增并回填 `runs.initiated_by_user_id`；`009_conversation_events.sql` 新增 Conversation 级可回放事件表；`010_single_active_run.sql` 增加单 active Run 唯一索引。Package B/C 已完成 Project-first Conversation 路由、Project membership 运行权限，以及基于 Project + Conversation 行锁的单 active Run 事务。迁移不得删除现有数据，也不得修改既有迁移。
+工程包 C 的 `007_conversation_project_required.sql` 在兼容 Conversation 写入已切换为始终提供 `project_id` 后，将 `conversations.project_id` 收紧为 `NOT NULL`。`008_run_initiated_by.sql` 新增并回填 `runs.initiated_by_user_id`；`009_conversation_events.sql` 新增 Conversation 级可回放事件表；`010_single_active_run.sql` 增加单 active Run 唯一索引；`011_capability_gap_versions.sql` 新增当前缺口草稿和不可变确认版本。Package B/C 已完成 Project-first Conversation 路由、Project membership 运行权限，以及基于 Project + Conversation 行锁的单 active Run 事务。迁移不得删除现有数据，也不得修改既有迁移。
 
 ## 4. 权限查询约束
 
@@ -70,6 +75,7 @@ erDiagram
 |---|---|
 | Project | `project_members.user_id = current_user_id` |
 | Project Member/Agent 列表 | 当前用户是 Project member |
+| Capability Gap | Project member 可读；只有 active Project 的 owner 可创建、更新、确认 |
 | Conversation | 当前用户是 `conversations.project_id` 对应 Project 的 member |
 | Message | 所属 Conversation 的 Project 对当前用户可见 |
 | Agent 使用 | Agent 在 `project_agents` 中且 active；发送者角色为 owner/editor |

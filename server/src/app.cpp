@@ -273,6 +273,41 @@ void Api::registerRoutes()
         });
     }, {Delete});
 
+    app.registerHandler("/api/v1/projects/{1}/capability-gaps", [this](const HttpRequestPtr& req,
+                                                                       std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                       const std::string& projectId) {
+        if (req->method() == Get) {
+            run_json(req, cb, true, [this, projectId](const AuthSession& s, const std::string& rid) {
+                return service_.listCapabilityGaps(s.user_id, projectId, rid);
+            });
+        } else {
+            run_json(req, cb, true, [this, req, projectId](const AuthSession& s, const std::string& rid) {
+                enforce_origin(req);
+                return service_.createCapabilityGap(s.user_id, projectId, parse_body(req), rid);
+            }, 201);
+        }
+    }, {Get, Post});
+
+    app.registerHandler("/api/v1/projects/{1}/capability-gaps/{2}", [this](const HttpRequestPtr& req,
+                                                                           std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                           const std::string& projectId,
+                                                                           const std::string& gapId) {
+        run_json(req, cb, true, [this, req, projectId, gapId](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.updateCapabilityGap(s.user_id, projectId, gapId, parse_body(req), rid);
+        });
+    }, {Patch});
+
+    app.registerHandler("/api/v1/projects/{1}/capability-gaps/{2}/confirm", [this](const HttpRequestPtr& req,
+                                                                                   std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                                   const std::string& projectId,
+                                                                                   const std::string& gapId) {
+        run_json(req, cb, true, [this, req, projectId, gapId](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.confirmCapabilityGap(s.user_id, projectId, gapId, parse_body(req), rid);
+        });
+    }, {Post});
+
     app.registerHandler("/api/v1/projects/{1}/conversations", [this](const HttpRequestPtr& req,
                                                                    std::function<void(const HttpResponsePtr&)>&& cb,
                                                                    const std::string& projectId) {

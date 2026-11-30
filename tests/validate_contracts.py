@@ -17,6 +17,7 @@ PROJECT_REQUIRED_MIGRATION = MIGRATIONS_DIR / "007_conversation_project_required
 INITIATED_MIGRATION = MIGRATIONS_DIR / "008_run_initiated_by.sql"
 CONVERSATION_EVENTS_MIGRATION = MIGRATIONS_DIR / "009_conversation_events.sql"
 SINGLE_ACTIVE_MIGRATION = MIGRATIONS_DIR / "010_single_active_run.sql"
+CAPABILITY_GAP_MIGRATION = MIGRATIONS_DIR / "011_capability_gap_versions.sql"
 
 EXPECTED_PATHS = {
     ("/api/v1/auth/login", "post"),
@@ -45,6 +46,10 @@ EXPECTED_PATHS = {
     ("/api/v1/projects/{project_id}/agents/{agent_id}", "delete"),
     ("/api/v1/projects/{project_id}/conversations", "post"),
     ("/api/v1/projects/{project_id}/conversations", "get"),
+    ("/api/v1/projects/{project_id}/capability-gaps", "get"),
+    ("/api/v1/projects/{project_id}/capability-gaps", "post"),
+    ("/api/v1/projects/{project_id}/capability-gaps/{gap_id}", "patch"),
+    ("/api/v1/projects/{project_id}/capability-gaps/{gap_id}/confirm", "post"),
 }
 EXPECTED_RPCS = {
     "ClaimNextJob",
@@ -67,7 +72,7 @@ EXPECTED_CONVERSATION_EVENTS = {"run.available"}
 def main() -> int:
     api = yaml.safe_load(OPENAPI.read_text(encoding="utf-8"))
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.4.0"
+    assert api["info"]["version"] == "1.5.0"
 
     operations = {
         (path, method)
@@ -198,6 +203,7 @@ def main() -> int:
     assert INITIATED_MIGRATION in migrations, "Run initiated_by_user_id migration missing"
     assert CONVERSATION_EVENTS_MIGRATION in migrations, "Conversation events migration missing"
     assert SINGLE_ACTIVE_MIGRATION in migrations, "single active Run migration missing"
+    assert CAPABILITY_GAP_MIGRATION in migrations, "capability gap migration missing"
     migration_text = MULTIPLAYER_MIGRATION.read_text(encoding="utf-8")
     for table in ("projects", "project_members", "project_agents"):
         assert f"CREATE TABLE IF NOT EXISTS {table}" in migration_text, f"missing migration table: {table}"
@@ -241,6 +247,11 @@ def main() -> int:
     normalized_single_active = " ".join(single_active_migration.split())
     assert "CREATE UNIQUE INDEX IF NOT EXISTS ux_runs_one_active_per_conversation" in normalized_single_active
     assert "WHERE status IN ('queued', 'running')" in normalized_single_active
+    capability_gap_migration = CAPABILITY_GAP_MIGRATION.read_text(encoding="utf-8")
+    normalized_capability_gap = " ".join(capability_gap_migration.split())
+    assert "CREATE TABLE IF NOT EXISTS capability_gaps" in normalized_capability_gap
+    assert "CREATE TABLE IF NOT EXISTS capability_gap_versions" in normalized_capability_gap
+    assert "PRIMARY KEY (gap_id, version)" in normalized_capability_gap
     text_corpus = "\n".join(p.read_text(encoding="utf-8") for p in [OPENAPI, PROTO, SSE, ERRORS])
     assert "sk-" not in text_corpus, "possible API key entered the contract tree"
     print("contract validation: PASS")

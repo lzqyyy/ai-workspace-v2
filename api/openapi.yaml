@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -345,6 +345,111 @@ paths:
         - $ref: '#/components/parameters/RequestId'
       responses:
         '204': { description: Agent removed from Project; history is retained }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/projects/{project_id}/capability-gaps:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Projects]
+      operationId: listCapabilityGaps
+      summary: List capability gap drafts and their latest confirmation
+      description: Any Project member may read. Draft and confirmed content are returned separately.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Capability gaps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CapabilityGap' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [Projects]
+      operationId: createCapabilityGap
+      summary: Create an editable capability gap draft
+      description: Project owner only. Archived Projects reject this write.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CapabilityGapDraftInput' }
+      responses:
+        '201':
+          description: Draft created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CapabilityGap' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/projects/{project_id}/capability-gaps/{gap_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CapabilityGapId'
+    patch:
+      tags: [Projects]
+      operationId: updateCapabilityGapDraft
+      summary: Update the current capability gap draft
+      description: Project owner only. expected_draft_revision provides optimistic concurrency control.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateCapabilityGapDraftRequest' }
+      responses:
+        '200':
+          description: Draft updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CapabilityGap' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/projects/{project_id}/capability-gaps/{gap_id}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/CapabilityGapId'
+    post:
+      tags: [Projects]
+      operationId: confirmCapabilityGap
+      summary: Confirm the current draft as an immutable version
+      description: Project owner only. Repeating confirmation without a draft change returns the same version.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmCapabilityGapRequest' }
+      responses:
+        '200':
+          description: Current confirmed version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CapabilityGap' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -754,6 +859,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    CapabilityGapId:
+      name: gap_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
   schemas:
     ProjectRole:
       type: string
@@ -812,6 +922,69 @@ components:
         added_by_user_id: { type: string, format: uuid }
         agent: { $ref: '#/components/schemas/Agent' }
         created_at: { type: string, format: date-time }
+    CapabilityGapFields:
+      type: object
+      required: [capability, priority, acceptance_criteria, source]
+      properties:
+        capability: { type: string, minLength: 1, maxLength: 200 }
+        related_deliverable: { type: [string, 'null'], maxLength: 500 }
+        timeframe: { type: [string, 'null'], maxLength: 200 }
+        priority: { type: string, enum: [low, medium, high, critical] }
+        acceptance_criteria: { type: string, minLength: 1, maxLength: 4000 }
+        source: { type: string, enum: [manual, model] }
+    CapabilityGapConfirmedVersion:
+      allOf:
+        - $ref: '#/components/schemas/CapabilityGapFields'
+        - type: object
+          required: [version, draft_revision, confirmed_by_user_id, confirmed_at]
+          properties:
+            version: { type: integer, minimum: 1 }
+            draft_revision: { type: integer, minimum: 1 }
+            confirmed_by_user_id: { type: string, format: uuid }
+            confirmed_at: { type: string, format: date-time }
+    CapabilityGap:
+      allOf:
+        - $ref: '#/components/schemas/CapabilityGapFields'
+        - type: object
+          required: [id, project_id, state, draft_revision, confirmed_version, created_by_user_id, updated_by_user_id, created_at, updated_at]
+          properties:
+            id: { type: string, format: uuid }
+            project_id: { type: string, format: uuid }
+            state: { type: string, enum: [draft, confirmed] }
+            draft_revision: { type: integer, minimum: 1 }
+            confirmed_version: { type: integer, minimum: 0 }
+            confirmed: { oneOf: [{ $ref: '#/components/schemas/CapabilityGapConfirmedVersion' }, { type: 'null' }] }
+            created_by_user_id: { type: string, format: uuid }
+            updated_by_user_id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    CapabilityGapDraftInput:
+      type: object
+      additionalProperties: false
+      required: [capability, priority, acceptance_criteria]
+      properties:
+        capability: { type: string, minLength: 1, maxLength: 200 }
+        related_deliverable: { type: [string, 'null'], maxLength: 500 }
+        timeframe: { type: [string, 'null'], maxLength: 200 }
+        priority: { type: string, enum: [low, medium, high, critical] }
+        acceptance_criteria: { type: string, minLength: 1, maxLength: 4000 }
+    UpdateCapabilityGapDraftRequest:
+      type: object
+      additionalProperties: false
+      required: [capability, priority, acceptance_criteria, expected_draft_revision]
+      properties:
+        capability: { type: string, minLength: 1, maxLength: 200 }
+        related_deliverable: { type: [string, 'null'], maxLength: 500 }
+        timeframe: { type: [string, 'null'], maxLength: 200 }
+        priority: { type: string, enum: [low, medium, high, critical] }
+        acceptance_criteria: { type: string, minLength: 1, maxLength: 4000 }
+        expected_draft_revision: { type: integer, minimum: 1 }
+    ConfirmCapabilityGapRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_draft_revision]
+      properties:
+        expected_draft_revision: { type: integer, minimum: 1 }
     CreateProjectRequest:
       type: object
       additionalProperties: false

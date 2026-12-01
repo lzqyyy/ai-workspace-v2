@@ -421,6 +421,28 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   assert.deepStrictEqual(Array.from(vm.runInContext('state.messages.map((message) => message.id)', context)), ['old-message', 'new-message'], 'incremental polling must merge without dropping history');
 
   vm.runInContext(`
+    state.activeConversation = {id:'conversation-idle-poll'};
+    state.messages = [{id:'steady-message', seq:9, sender_type:'user', sender_id:'user-a', content:'same', created_at:'2026-12-01T00:00:00Z'}];
+    state.conversationStreamOpen = true;
+    state.messageLoadSeq = 0;
+    __idleIncrementalRenders = 0;
+    api = async () => ({items:[], has_more:false, next_after_seq:9});
+    renderMessages = () => { __idleIncrementalRenders += 1; };
+    discoverRunFromMessages = async () => false;
+  `, context);
+  await context.loadMessages(false);
+  assert.strictEqual(context.__idleIncrementalRenders, 0, 'an empty incremental poll must not rebuild message DOM and replay entry animations');
+
+  vm.runInContext(`
+    state.conversationStreamOpen = false;
+    __idleSnapshotRenders = 0;
+    api = async () => ({items:[{id:'steady-message', seq:9, sender_type:'user', sender_id:'user-a', content:'same', created_at:'2026-12-01T00:00:00Z'}], has_more:false, next_after_seq:9});
+    renderMessages = () => { __idleSnapshotRenders += 1; };
+  `, context);
+  await context.loadMessages(false);
+  assert.strictEqual(context.__idleSnapshotRenders, 0, 'an unchanged fallback snapshot must not rebuild message DOM');
+
+  vm.runInContext(`
     state.activeConversation = {id:'conversation-retry-fallback'};
     state.messages = [{id:'retry-message', seq:4, sender_type:'user', run_id:'run-old'}];
     state.conversationStreamOpen = false;
@@ -459,5 +481,5 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   await context.__sidebarClose;
   assert.strictEqual(sidebarClasses.has('open'), false, 'selecting a conversation must close mobile sidebar');
 
-  console.log(JSON.stringify({status:'PASS', role_permissions:true, target_agent_payload:true, project_conversation_route:true, store_reducer:true, retry_dedupe:true, retry_target_agent:true, refresh_restore:true, shared_run_discovery:true, conversation_sse:true, conversation_event_real_agent:true, conversation_event_dedupe:true, run_gap_snapshot:true, conversation_gap_snapshot:true, background_run_isolation:true, background_polling:true, message_pagination:true, incremental_polling:true, retry_snapshot_fallback:true, out_of_order_history:true, sse_reconnect:true, sse_dedupe:true, mobile_sidebar_close:true,audit_owner_ui:true,archive_owner_ui:true,archived_readonly_ui:true}));
+  console.log(JSON.stringify({status:'PASS', role_permissions:true, target_agent_payload:true, project_conversation_route:true, store_reducer:true, retry_dedupe:true, retry_target_agent:true, refresh_restore:true, shared_run_discovery:true, conversation_sse:true, conversation_event_real_agent:true, conversation_event_dedupe:true, run_gap_snapshot:true, conversation_gap_snapshot:true, background_run_isolation:true, background_polling:true, message_pagination:true, incremental_polling:true, idle_poll_no_rerender:true, unchanged_snapshot_no_rerender:true, retry_snapshot_fallback:true, out_of_order_history:true, sse_reconnect:true, sse_dedupe:true, mobile_sidebar_close:true,audit_owner_ui:true,archive_owner_ui:true,archived_readonly_ui:true}));
 })().catch((error) => { console.error(error); process.exitCode = 1; });

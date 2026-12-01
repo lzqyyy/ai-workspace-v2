@@ -408,9 +408,18 @@ async function fetchMessagePages(conversationId, startAfter = 0) {
   }
 }
 async function fetchMessageSnapshot(conversationId) { return fetchMessagePages(conversationId, 0); }
-async function loadMessages(showError = true) {
+function sameMessageSnapshot(previous, next) {
+  return previous.length === next.length && previous.every((message, index) => {
+    const other = next[index] || {};
+    return message.id === other.id && message.seq === other.seq && message.run_id === other.run_id &&
+      message.content === other.content && message.sender_type === other.sender_type &&
+      message.sender_id === other.sender_id && message.created_at === other.created_at;
+  });
+}
+async function loadMessages(showError = true, forceRender = false) {
   const conversationId = state.activeConversation?.id; if (!conversationId) return false;
   const loadSeq = ++state.messageLoadSeq;
+  const previousMessages = state.messages;
   const lastSeq = state.messages.reduce((max, message) => Math.max(max, Number(message.seq) || 0), 0);
   // Retry updates an existing message's run_id without changing seq. If Conversation SSE is unavailable,
   // use a snapshot so polling can still rediscover the retried Run.
@@ -418,8 +427,11 @@ async function loadMessages(showError = true) {
   try {
     const items = await fetchMessagePages(conversationId, incremental ? lastSeq : 0);
     if (loadSeq !== state.messageLoadSeq || state.activeConversation?.id !== conversationId) return false;
+    const changed = incremental ? items.length > 0 : previousMessages.length === 0 || !sameMessageSnapshot(previousMessages, items);
     dispatch(incremental ? {type:'messages.merge', items} : {type:'messages.snapshot', items});
-    const discovered = await discoverRunFromMessages(); renderMessages(); return discovered;
+    const discovered = await discoverRunFromMessages();
+    if (!discovered && (forceRender || changed || previousMessages.length === 0)) renderMessages();
+    return discovered;
   } catch (error) { if (loadSeq === state.messageLoadSeq && showError && state.activeConversation?.id === conversationId) setError(error.message, error.retryable); return false; }
 }
 async function discoverRunFromMessages() {
@@ -623,6 +635,7 @@ async function recoverRunGap(seq) {
     }
     state.terminalRuns.add(runId); state.lastRunId = runId; state.lastRunOwnerId = ownerId;
     dispatch({type:'run.clear'}); localStorage.removeItem('workspace.activeRun'); setSending(false);
+    if (activeConversation) renderMessages();
     if (runSnapshot.status === 'succeeded') { setRunState('success', '已完成'); clearError(); }
     else if (runSnapshot.status === 'failed') { setRunState('error', '运行失败'); setError('运行失败。可以重新运行。', true); }
     else { setRunState('error', '已取消'); setError('运行已取消。可以重新运行。', true); }
@@ -663,7 +676,7 @@ async function finishRun(kind, envelope) {
     if (kind === 'succeeded') { setRunState('success', '已完成'); clearError(); }
     if (kind === 'failed') { const code = envelope.payload?.error_code || 'MODEL_PROVIDER_ERROR'; setRunState('error', '运行失败'); setError(`运行失败（${code}）。可以重新运行。`, true); }
     if (kind === 'cancelled') { setRunState('error', '已取消'); setError('运行已取消。可以重新运行。', true); }
-    await loadMessages(false);
+    await loadMessages(false, true);
   }
   const conversation = state.conversations.find((item) => item.id === conversationId);
   if (conversation) { conversation.updated_at = new Date().toISOString(); renderConversations(); }

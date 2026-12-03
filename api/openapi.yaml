@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.7.0
+  version: 1.8.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -849,7 +849,7 @@ paths:
       parameters:
         - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
         - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: plugin_id, in: path, required: true, schema: { type: string, enum: [doc-stats, review-reminder] } }
+        - { name: plugin_id, in: path, required: true, schema: { type: string } }
       requestBody:
         required: true
         content:
@@ -1235,6 +1235,10 @@ components:
           description: Member grants visible to room managers.
           items: { type: string, format: uuid }
         can_invoke_doc_stats: { type: boolean }
+        can_invoke_room_digest: { type: boolean }
+        can_authorize_review_agent: { type: boolean }
+        review_reminder_in_chat: { type: boolean }
+        review_reminder_quiet_seconds: { type: integer, minimum: 0, maximum: 86400 }
     RoomWorkspaceAction:
       type: object
       additionalProperties: false
@@ -1245,16 +1249,20 @@ components:
         accept_proposal and reject_proposal take proposal_id. grant_plugin and revoke_plugin take plugin_id.
         doc-stats grants also require user_id. review-reminder grants authorize the room's background task.
         invoke_doc_stats uses the authenticated member and checks the grant, enabled plugin and room access.
+        invoke_room_digest checks the room grant, enabled plugin and room access.
+        set_review_quiet_window takes quiet_seconds. authorize_review_agent takes enabled and requires the default Agent's owner.
       properties:
         action:
           type: string
-          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_doc_stats]
+          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent]
         user_id: { type: string, format: uuid }
         base_version: { type: integer, minimum: 0 }
         version: { type: integer, minimum: 1 }
         content: { type: string, maxLength: 32000 }
         proposal_id: { type: string, format: uuid }
-        plugin_id: { type: string, enum: [doc-stats, review-reminder] }
+        plugin_id: { type: string }
+        enabled: { type: boolean }
+        quiet_seconds: { type: integer, minimum: 0, maximum: 86400 }
     RoomActionResult:
       type: object
       required: [ok]
@@ -1262,6 +1270,21 @@ components:
         ok: { type: boolean, const: true }
         id: { type: string, format: uuid }
         version: { type: integer, minimum: 1 }
+        room_digest:
+          type: object
+          required: [messages, participants, pending_proposals]
+          properties:
+            messages: { type: integer, minimum: 0, maximum: 30 }
+            pending_proposals: { type: integer, minimum: 0 }
+            participants:
+              type: array
+              items:
+                type: object
+                required: [name, messages, excerpt]
+                properties:
+                  name: { type: string }
+                  messages: { type: integer, minimum: 1, maximum: 30 }
+                  excerpt: { type: string, maxLength: 120 }
         document_stats:
           type: object
           required: [characters, lines]
@@ -1292,7 +1315,10 @@ components:
             type: object
             required: [id, installed, enabled]
             properties:
-              id: { type: string, enum: [doc-stats, review-reminder] }
+              id: { type: string }
+              name: { type: string }
+              version: { type: string }
+              permission: { type: string, enum: [room.read, room.write] }
               installed: { type: boolean }
               enabled: { type: boolean }
     ProjectRoomInvitations:

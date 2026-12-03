@@ -1604,7 +1604,8 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
     auto history = s.query(
         "SELECT m.id::text,m.role,m.sender_type,m.content,m.seq::text FROM messages m "
         "JOIN messages trigger ON trigger.id=$2 WHERE m.conversation_id=$1 AND m.seq<=trigger.seq "
-        "AND m.status='completed' AND (m.run_id IS NULL OR m.run_id<>$3 OR m.id=$2) ORDER BY m.seq",
+        "AND m.status='completed' AND m.review_proposal_id IS NULL "
+        "AND (m.run_id IS NULL OR m.run_id<>$3 OR m.id=$2) ORDER BY m.seq",
         {r.get(0, 1), r.get(0, 7), run_id});
     auto next = s.query("SELECT COALESCE(MAX(seq),0)+1 FROM run_events WHERE run_id=$1", {run_id});
     Json messages = Json::array();

@@ -1,4 +1,6 @@
 #include "core.hpp"
+#include <filesystem>
+#include <fstream>
 
 namespace ws {
 namespace {
@@ -11,10 +13,68 @@ bool can_invoke_doc_stats(PgSession& session, const std::string& conversation_id
         {conversation_id, user_id}).rows() == 1;
 }
 
+const Json& room_plugins()
+{
+    static const Json catalog = [] {
+        Json items = Json::object();
+        std::error_code error;
+        for (auto entry = std::filesystem::directory_iterator("room_plugins", error);
+             !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+            const auto id = entry->path().filename().string();
+            if (id != "doc-stats" && id != "review-reminder" && id != "room-digest") continue;
+            std::ifstream input(entry->path() / "plugin.json", std::ios::binary);
+            char bytes[4097];
+            input.read(bytes, sizeof bytes);
+            if (!input.eof() || input.bad() || input.gcount() == 0) continue;
+            auto manifest = Json::parse(bytes, bytes + input.gcount(), nullptr, false);
+            const auto permission = id == "review-reminder" ? "room.write" : "room.read";
+            if (!manifest.is_object() || !manifest.contains("id") || manifest["id"] != id ||
+                !manifest.contains("name") || !manifest["name"].is_string() ||
+                !manifest.contains("version") || !manifest["version"].is_string() ||
+                !manifest.contains("permission") || manifest["permission"] != permission) continue;
+            items[id] = {{"id", id}, {"name", manifest["name"]}, {"version", manifest["version"]},
+                         {"permission", permission}};
+        }
+        return items;
+    }();
+    return catalog;
+}
+
 void require_room_plugin(const std::string& plugin)
 {
-    if (plugin != "doc-stats" && plugin != "review-reminder")
+    if (!room_plugins().contains(plugin))
         throw ServiceError(404, "NOT_FOUND", "room plugin not found");
+}
+
+bool room_plugin_granted(PgSession& s, const std::string& conversation_id, const std::string& plugin)
+{
+    return room_plugins().contains(plugin) &&
+        s.query("SELECT 1 FROM conversation_plugin_grants g JOIN project_room_plugins p USING(project_id,plugin_id) "
+                "WHERE g.conversation_id=$1 AND g.plugin_id=$2 AND p.enabled", {conversation_id, plugin}).rows() == 1;
+}
+
+Json room_digest(PgSession& s, const std::string& conversation_id)
+{
+    auto rows = s.query(
+        "WITH recent AS (SELECT sender_id,sender_type,seq,content FROM messages WHERE conversation_id=$1 "
+        "ORDER BY seq DESC LIMIT 30), latest AS (SELECT DISTINCT ON (sender_type,sender_id) "
+        "sender_type,sender_id,count(*) OVER (PARTITION BY sender_type,sender_id)::text AS count,"
+        "left(replace(content,E'\\n',' '),120) AS excerpt,seq FROM recent ORDER BY sender_type,sender_id,seq DESC) "
+        "SELECT COALESCE(u.display_name,a.name,l.sender_type),l.count,l.excerpt FROM latest l "
+        "LEFT JOIN users u ON l.sender_type='user' AND u.id=l.sender_id "
+        "LEFT JOIN agents a ON l.sender_type='agent' AND a.id=l.sender_id ORDER BY l.count::int DESC,l.seq DESC",
+        {conversation_id});
+    Json participants = Json::array();
+    int count = 0;
+    for (int row = 0; row < rows.rows(); ++row) {
+        const int messages = std::stoi(rows.get(row, 1));
+        count += messages;
+        participants.push_back({{"name", rows.get(row, 0)}, {"messages", messages}, {"excerpt", rows.get(row, 2)}});
+    }
+    auto pending = s.query("SELECT count(*)::text FROM conversation_proposals "
+                           "WHERE conversation_id=$1 AND status='pending'", {conversation_id});
+    return {{"messages", count}, {"participants", participants},
+            {"pending_proposals", std::stoll(pending.get(0, 0))}};
 }
 
 long long document_version(const Json& body, const std::string& field)
@@ -88,7 +148,10 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
 {
     require_uuid(conversation_id, "conversation_id");
     auto s = db_.session();
-    auto room = s.query("SELECT project_id::text,owner_id::text FROM conversations WHERE id=$1", {conversation_id});
+    auto room = s.query(
+        "SELECT c.project_id::text,c.owner_id::text,c.review_reminder_quiet_seconds::text,"
+        "(a.owner_id=c.review_reminder_agent_owner_id)::text,a.owner_id::text "
+        "FROM conversations c JOIN agents a ON a.id=c.agent_id WHERE c.id=$1", {conversation_id});
     if (room.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
     auto role = requireRoomRole(s, room.get(0, 0), conversation_id, user_id, false, "room.read", request_id);
     auto due = s.query(
@@ -141,7 +204,11 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
     return {{"document", {{"version", version}, {"content", content}}}, {"versions", history},
             {"proposals", cards}, {"reminders", reminders}, {"invitations", invitations},
             {"can_manage", manager}, {"plugin_grants", grants}, {"document_stats_grantees", stats_grantees},
-            {"can_invoke_doc_stats", can_invoke_doc_stats(s, conversation_id, user_id)}};
+            {"can_invoke_doc_stats", room_plugins().contains("doc-stats") && can_invoke_doc_stats(s, conversation_id, user_id)},
+            {"can_invoke_room_digest", room_plugin_granted(s, conversation_id, "room-digest")},
+            {"review_reminder_quiet_seconds", std::stoi(room.get(0, 2))},
+            {"review_reminder_in_chat", !room.is_null(0, 3) && room.get(0, 3) == "true"},
+            {"can_authorize_review_agent", role != "viewer" && room.get(0, 4) == user_id}};
 }
 
 Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::string& conversation_id,
@@ -161,7 +228,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         if (action == "invoke_doc_stats") {
             require_allowed_fields(body, {"action"});
             requireRoomRole(s, project_id, conversation_id, user_id, true, "room.read", request_id);
-            if (!can_invoke_doc_stats(s, conversation_id, user_id))
+            if (!room_plugins().contains("doc-stats") || !can_invoke_doc_stats(s, conversation_id, user_id))
                 throw ServiceError(403, "FORBIDDEN", "document statistics are not authorized");
             auto document = s.query("SELECT content FROM conversation_document_versions WHERE conversation_id=$1 "
                                     "ORDER BY version DESC LIMIT 1", {conversation_id});
@@ -170,6 +237,17 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                   {{"plugin_id", "doc-stats"}});
             s.commit();
             return {{"ok", true}, {"document_stats", document_stats(content)}};
+        }
+        if (action == "invoke_room_digest") {
+            require_allowed_fields(body, {"action"});
+            requireRoomRole(s, project_id, conversation_id, user_id, false, "room.read", request_id);
+            if (!room_plugin_granted(s, conversation_id, "room-digest"))
+                throw ServiceError(403, "FORBIDDEN", "room digest is not authorized");
+            auto digest = room_digest(s, conversation_id);
+            audit(s, "user", user_id, "room.invoke_digest", "conversation", conversation_id, "success", request_id,
+                  {{"plugin_id", "room-digest"}});
+            s.commit();
+            return {{"ok", true}, {"room_digest", digest}};
         }
         if (action == "accept_invitation") {
             require_allowed_fields(body, {"action"});
@@ -181,7 +259,25 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         } else {
             auto role = requireRoomRole(s, project_id, conversation_id, user_id, true, "room.write", request_id);
             const bool manager = role == "owner" || room.get(0, 1) == user_id;
-            if (action == "invite" || action == "revoke_invitation") {
+            if (action == "set_review_quiet_window") {
+                require_allowed_fields(body, {"action", "quiet_seconds"});
+                if (!manager) throw ServiceError(403, "FORBIDDEN", "room management is required");
+                const auto seconds = document_version(body, "quiet_seconds");
+                if (seconds > 86400) throw ServiceError(400, "VALIDATION_FAILED", "quiet_seconds must be at most 86400");
+                s.query("UPDATE conversations SET review_reminder_quiet_seconds=$2 WHERE id=$1",
+                        {conversation_id, std::to_string(seconds)});
+                metadata["quiet_seconds"] = seconds;
+            } else if (action == "authorize_review_agent") {
+                require_allowed_fields(body, {"action", "enabled"});
+                if (!body.contains("enabled") || !body["enabled"].is_boolean())
+                    throw ServiceError(400, "VALIDATION_FAILED", "enabled must be a boolean");
+                const bool enabled = body["enabled"].get<bool>();
+                if (s.query("UPDATE conversations c SET review_reminder_agent_owner_id=CASE WHEN $3::boolean "
+                            "THEN a.owner_id ELSE NULL END FROM agents a WHERE c.id=$1 AND a.id=c.agent_id "
+                            "AND a.owner_id=$2 RETURNING c.id", {conversation_id, user_id, enabled ? "true" : "false"}).rows() != 1)
+                    throw ServiceError(403, "FORBIDDEN", "the default agent owner must authorize chat reminders");
+                metadata["enabled"] = enabled;
+            } else if (action == "invite" || action == "revoke_invitation") {
                 require_allowed_fields(body, {"action", "user_id"});
                 const auto target = json_string(body, "user_id");
                 require_uuid(target, "user_id");
@@ -309,14 +405,19 @@ Json CoreService::listRoomPlugins(const std::string& user_id, const std::string&
     require_uuid(project_id, "project_id");
     auto s = db_.session();
     requireProjectRole(s, project_id, user_id, false, "room.read", request_id);
-    auto rows = s.query("SELECT catalog.id,(p.plugin_id IS NOT NULL)::text,COALESCE(p.enabled,false)::text "
-                        "FROM (VALUES ('doc-stats'),('review-reminder')) AS catalog(id) "
-                        "LEFT JOIN project_room_plugins p ON p.project_id=$1 AND p.plugin_id=catalog.id ORDER BY catalog.id",
-                        {project_id});
+    auto rows = s.query("SELECT plugin_id,enabled::text FROM project_room_plugins WHERE project_id=$1", {project_id});
     Json items = Json::array();
-    for (int row = 0; row < rows.rows(); ++row)
-        items.push_back({{"id", rows.get(row, 0)}, {"installed", rows.get(row, 1) == "true"},
-                         {"enabled", rows.get(row, 2) == "true"}});
+    for (const auto& [id, manifest] : room_plugins().items()) {
+        auto item = manifest;
+        item["installed"] = false;
+        item["enabled"] = false;
+        for (int row = 0; row < rows.rows(); ++row) {
+            if (rows.get(row, 0) != id) continue;
+            item["installed"] = true;
+            item["enabled"] = rows.get(row, 1) == "true";
+        }
+        items.push_back(std::move(item));
+    }
     return {{"items", items}};
 }
 
@@ -354,16 +455,65 @@ Json CoreService::updateRoomPlugin(const std::string& user_id, const std::string
 
 void CoreService::createReviewReminders(int minimum_age_seconds)
 {
+    if (!room_plugins().contains("review-reminder")) return;
     auto s = db_.session();
-    s.query(
-        "WITH due AS (SELECT q.id FROM conversation_proposals q JOIN conversations c ON c.id=q.conversation_id "
+    const auto age = std::to_string(minimum_age_seconds);
+    auto rooms = s.query(
+        "SELECT c.id::text,c.project_id::text FROM conversation_proposals q JOIN conversations c ON c.id=q.conversation_id "
         "JOIN projects p ON p.id=c.project_id JOIN conversation_plugin_grants g ON g.conversation_id=c.id "
         "JOIN project_room_plugins i ON i.project_id=g.project_id AND i.plugin_id=g.plugin_id "
         "WHERE q.status='pending' AND q.reminded_at IS NULL AND p.status='active' AND c.status='active' "
         "AND i.plugin_id='review-reminder' AND i.enabled AND q.created_at<=now()-make_interval(secs=>$1::int) "
-        "ORDER BY q.created_at,q.id LIMIT 100 FOR UPDATE OF q SKIP LOCKED) "
-        "UPDATE conversation_proposals q SET reminded_at=now() FROM due WHERE q.id=due.id",
-        {std::to_string(minimum_age_seconds)});
+        "AND (c.review_reminder_agent_owner_id IS NULL OR NOT EXISTS (SELECT 1 FROM messages m "
+        "WHERE m.conversation_id=c.id AND m.review_proposal_id IS NOT NULL "
+        "AND m.created_at>now()-make_interval(secs=>c.review_reminder_quiet_seconds))) "
+        "GROUP BY c.id,c.project_id ORDER BY MIN(q.created_at),c.id LIMIT 100", {age});
+    for (int row = 0; row < rooms.rows(); ++row) {
+        const auto room = rooms.get(row, 0);
+        s.begin();
+        try {
+            // Project writes use the same lock for membership, plugin and proposal changes.
+            auto project = s.query("SELECT id FROM projects WHERE id=$1 AND status='active' FOR UPDATE SKIP LOCKED",
+                                   {rooms.get(row, 1)});
+            if (project.rows() == 0 || !room_plugin_granted(s, room, "review-reminder")) {
+                s.commit();
+                continue;
+            }
+            auto due = s.query(
+                "SELECT q.id::text,a.id::text FROM conversations c "
+                "JOIN conversation_proposals q ON q.conversation_id=c.id "
+                "LEFT JOIN agents a ON a.id=c.agent_id AND a.status='active' "
+                "AND a.owner_id=c.review_reminder_agent_owner_id "
+                "AND EXISTS (SELECT 1 FROM project_agents pa JOIN project_members pm USING(project_id) "
+                "WHERE pa.project_id=c.project_id AND pa.agent_id=a.id AND pm.user_id=a.owner_id) "
+                "AND (c.visibility='project' OR a.owner_id=c.owner_id OR EXISTS "
+                "(SELECT 1 FROM conversation_invitations ci WHERE ci.conversation_id=c.id "
+                "AND ci.user_id=a.owner_id AND ci.accepted)) "
+                "WHERE c.id=$1 AND c.status='active' AND q.status='pending' AND q.reminded_at IS NULL "
+                "AND q.created_at<=now()-make_interval(secs=>$2::int) "
+                "AND (a.id IS NULL OR NOT EXISTS (SELECT 1 FROM messages m "
+                "WHERE m.conversation_id=c.id AND m.review_proposal_id IS NOT NULL "
+                "AND m.created_at>now()-make_interval(secs=>c.review_reminder_quiet_seconds))) "
+                "ORDER BY q.created_at,q.id LIMIT 1 FOR UPDATE OF c,q",
+                {room, age});
+            if (due.rows() > 0) {
+                const auto proposal = due.get(0, 0);
+                s.query("UPDATE conversation_proposals SET reminded_at=now() WHERE id=$1", {proposal});
+                if (!due.is_null(0, 1)) {
+                    const auto agent = due.get(0, 1);
+                    s.query("INSERT INTO messages(id,conversation_id,sender_type,sender_id,role,content,review_proposal_id) "
+                            "VALUES($1,$2,'agent',$3,'assistant',$4,$5)",
+                            {uuid4(), room, agent, "【主动提醒】有一条文档变更等待审阅。请打开房间协作查看。", proposal});
+                    audit(s, "system", {}, "room.review_reminder", "conversation", room, "success", uuid4(),
+                          {{"agent_id", agent}, {"proposal_id", proposal}});
+                }
+            }
+            s.commit();
+        } catch (...) {
+            s.rollback();
+            throw;
+        }
+    }
 }
 
 } // namespace ws

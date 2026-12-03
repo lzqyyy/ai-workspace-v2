@@ -577,7 +577,7 @@ async function createConversation() {
   } catch (error) { toast(error.message); }
 }
 
-const roomPluginLabels = {'doc-stats': '文档统计', 'review-reminder': '待审变更提醒'};
+const roomPluginLabels = {'doc-stats': '文档统计', 'review-reminder': '待审变更提醒', 'room-digest': '房间速览'};
 const proposalLabels = {pending: '待审阅', accepted: '已接受', rejected: '已拒绝'};
 
 function documentLineDiff(before, after) {
@@ -693,7 +693,7 @@ async function openRoomWorkspace(conversation = null) {
       const catalog = roomSection(root, '项目插件');
       for (const plugin of plugins.items) {
         const status = plugin.enabled ? '已启用' : plugin.installed ? '已停用' : '未安装';
-        const row = roomElement('div', `${roomPluginLabels[plugin.id]} · ${status}`, 'settings-row');
+        const row = roomElement('div', `${plugin.name || roomPluginLabels[plugin.id]} · ${status}`, 'settings-row');
         if (canManage()) {
           const [label, action] = !plugin.installed ? ['安装', 'install'] : plugin.enabled ? ['停用', 'disable'] : ['启用', 'enable'];
           row.append(roomButton(label, () => post(`${projectPath}/room-plugins/${plugin.id}`, action)));
@@ -706,6 +706,25 @@ async function openRoomWorkspace(conversation = null) {
     const edit = canWrite() && conversation.status === 'active';
     const manage = edit && data.can_manage;
     const act = (action, fields) => post(roomPath, action, fields);
+    if (data.can_invoke_room_digest) {
+      const digest = roomSection(root, '房间速览');
+      const output = roomElement('div', '');
+      output.setAttribute('aria-live', 'polite');
+      const refresh = roomButton('生成速览', async () => {
+        refresh.disabled = true;
+        try {
+          const {room_digest: summary} = await api(roomPath, {
+            method: 'POST', body: JSON.stringify({action: 'invoke_room_digest'}),
+          });
+          if (!current()) return;
+          output.replaceChildren(roomElement('p', `近期 ${summary.messages} 条消息 · ${summary.pending_proposals} 条待审变更`));
+          for (const participant of summary.participants)
+            output.append(roomElement('p', `${participant.name} · ${participant.messages} 条 · ${participant.excerpt}`));
+        } catch (error) { if (current()) errorText.textContent = error.message; }
+        finally { refresh.disabled = false; }
+      });
+      digest.append(refresh, output);
+    }
     const doc = roomSection(root, `共享文档 · 版本 ${data.document.version}`);
     const editor = roomElement('textarea', '');
     editor.value = data.document.content;
@@ -754,6 +773,24 @@ async function openRoomWorkspace(conversation = null) {
       }
     }
     const review = roomSection(root, '变更审阅');
+    if (manage && data.review_reminder_quiet_seconds !== undefined) {
+      const seconds = roomElement('input', '');
+      seconds.type = 'number';
+      seconds.min = 0;
+      seconds.max = 86400;
+      seconds.value = data.review_reminder_quiet_seconds;
+      seconds.setAttribute('aria-label', '聊天提醒静默窗口（秒）');
+      const label = roomElement('label', '聊天提醒间隔（秒）');
+      label.append(seconds);
+      review.append(label, roomButton('保存提醒间隔', () => {
+        if (seconds.value === '' || !seconds.reportValidity()) return;
+        return act('set_review_quiet_window', {quiet_seconds: Number(seconds.value)});
+      }));
+    }
+    if (edit && data.can_authorize_review_agent) {
+      review.append(roomButton(data.review_reminder_in_chat ? '撤销 Agent 聊天提醒授权' : '授权我的 Agent 在聊天中提醒',
+        () => act('authorize_review_agent', {enabled: !data.review_reminder_in_chat})));
+    }
     for (const reminder of data.reminders) review.append(roomElement('p', reminder.message, 'muted'));
     if (!data.proposals.length) review.append(roomElement('p', '暂无变更提案', 'muted'));
     for (const proposal of data.proposals) {
@@ -832,7 +869,7 @@ async function openRoomWorkspace(conversation = null) {
           continue;
         }
         const granted = data.plugin_grants.includes(plugin.id);
-        const row = roomElement('div', roomPluginLabels[plugin.id], 'settings-row');
+        const row = roomElement('div', plugin.name || roomPluginLabels[plugin.id], 'settings-row');
         row.append(roomButton(granted ? '撤销授权' : '授权', () => act(granted ? 'revoke_plugin' : 'grant_plugin', {plugin_id: plugin.id})));
         grants.append(row);
       }

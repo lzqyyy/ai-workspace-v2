@@ -31,6 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /build/workspace_server /app/workspace_server
 COPY frontend /app/frontend
+COPY room_plugins /app/room_plugins
 COPY db/migrations /app/migrations
 ENV HTTP_HOST=0.0.0.0 HTTP_PORT=8080 GRPC_HOST=0.0.0.0 GRPC_PORT=50051 \
     FRONTEND_DIR=/app/frontend MIGRATIONS_DIR=/app/migrations

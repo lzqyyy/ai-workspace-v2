@@ -188,13 +188,22 @@ Json load_capability_gap(PgSession& session, const std::string& project_id, cons
 const char* kConversationColumns =
     "c.id::text, c.project_id::text, c.owner_id::text, c.agent_id::text, a.name, c.title, c.status, "
     "to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), "
-    "to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')";
+    "to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), c.visibility";
+
+// Callers provide a SQL parameter or a column expression and bind user input separately.
+std::string room_visible_to(const std::string& user)
+{
+    return "(c.visibility='project' OR c.owner_id=" + user +
+           " OR EXISTS (SELECT 1 FROM conversation_invitations ci "
+           "WHERE ci.conversation_id=c.id AND ci.user_id=" + user + " AND ci.accepted))";
+}
 
 Json conversation_json(PgResult& r, int row)
 {
     return {{"id", r.get(row, 0)}, {"project_id", r.get(row, 1)}, {"owner_id", r.get(row, 2)},
             {"agent_id", r.get(row, 3)}, {"agent_name", r.get(row, 4)}, {"title", r.get(row, 5)},
-            {"status", r.get(row, 6)}, {"created_at", r.get(row, 7)}, {"updated_at", r.get(row, 8)}};
+            {"status", r.get(row, 6)}, {"created_at", r.get(row, 7)}, {"updated_at", r.get(row, 8)},
+            {"visibility", r.get(row, 9)}};
 }
 
 Json audit_event_json(PgResult& r, int row)
@@ -219,17 +228,17 @@ bool project_role_allows(std::string_view role, std::string_view action)
     if (action == "project.read" || action == "project.member.list" || action == "project.agent.list" ||
         action == "conversation.list" || action == "conversation.read" || action == "conversation.events" ||
         action == "message.list" || action == "run.read" || action == "run.events" || action == "agent.read" ||
-        action == "capability_gap.list") {
+        action == "capability_gap.list" || action == "room.read" || action == "room.invitation.accept") {
         mask = 0b111;
     } else if (action == "project.member.add" || action == "project.member.role_change" ||
                action == "project.member.remove" || action == "project.archive" ||
                action == "project.audit.read" || action == "audit.read" ||
                action == "capability_gap.create" || action == "capability_gap.update" ||
-               action == "capability_gap.confirm") {
+               action == "capability_gap.confirm" || action == "room.plugin.configure") {
         mask = 0b001;
     } else if (action == "project.agent.add" || action == "project.agent.remove" ||
                action == "conversation.create" || action == "message.send" ||
-               action == "run.retry" || action == "run.cancel" || action == "agent.use") {
+               action == "run.retry" || action == "run.cancel" || action == "agent.use" || action == "room.write") {
         mask = 0b011;
     }
     const unsigned role_bit = role == "owner" ? 0b001 : role == "editor" ? 0b010 : role == "viewer" ? 0b100 : 0;
@@ -367,16 +376,31 @@ std::string CoreService::requireProjectRole(PgSession& session, const std::strin
     return role;
 }
 
+std::string CoreService::requireRoomRole(PgSession& session, const std::string& project_id,
+                                        const std::string& conversation_id, const std::string& user_id,
+                                        bool lock_project, const std::string& action, const std::string& request_id)
+{
+    const auto role = requireProjectRole(session, project_id, user_id, lock_project, action, request_id);
+    auto access = session.query(
+        "SELECT 1 FROM conversations c WHERE c.id=$1 AND c.project_id=$2 AND " + room_visible_to("$3"),
+        {conversation_id, project_id, user_id});
+    if (access.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+    return role;
+}
+
 std::string CoreService::requireProjectAgent(PgSession& session, const std::string& project_id,
                                              const std::string& agent_id, const std::string& user_id,
-                                             const std::string& attempted_action, const std::string& request_id)
+                                             const std::string& attempted_action, const std::string& request_id,
+                                             const std::string& conversation_id)
 {
     auto r = session.query(
         "SELECT a.model_provider_id::text FROM project_agents pa "
         "JOIN agents a ON a.id=pa.agent_id "
         "JOIN project_members owner_pm ON owner_pm.project_id=pa.project_id AND owner_pm.user_id=a.owner_id "
-        "WHERE pa.project_id=$1 AND pa.agent_id=$2 AND a.status='active'",
-        {project_id, agent_id});
+        "WHERE pa.project_id=$1 AND pa.agent_id=$2 AND a.status='active' AND "
+        "(NULLIF($3,'') IS NULL OR EXISTS (SELECT 1 FROM conversations c "
+        "WHERE c.id=NULLIF($3,'')::uuid AND c.project_id=pa.project_id AND " + room_visible_to("a.owner_id") + "))",
+        {project_id, agent_id, conversation_id});
     if (r.rows() != 1) {
         auditDenied(user_id, attempted_action, project_id, request_id);
         throw ServiceError(403, "FORBIDDEN", "target agent is not active in this project");
@@ -411,7 +435,7 @@ void CoreService::logout(const std::string& token, const std::string& user_id, c
     audit(s, "user", user_id, "auth.logout", "session", {}, "success", request_id);
 }
 
-AuthSession CoreService::authenticate(const std::string& token)
+AuthSession CoreService::authenticate(const std::string& token, bool touch)
 {
     if (token.empty()) throw ServiceError(401, "AUTH_REQUIRED", "authentication required");
     auto s = db_.session();
@@ -420,7 +444,7 @@ AuthSession CoreService::authenticate(const std::string& token)
         "FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL "
         "AND s.expires_at>now() AND u.status='active' LIMIT 1", {sha256_hex(token)});
     if (r.rows() != 1) throw ServiceError(401, "AUTH_REQUIRED", "session expired or invalid");
-    s.query("UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1", {sha256_hex(token)});
+    if (touch) s.query("UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1", {sha256_hex(token)});
     return {r.get(0, 0), r.get(0, 1), r.get(0, 2), token, r.get(0, 3)};
 }
 
@@ -617,6 +641,8 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
         "'role',ae.metadata_jsonb->'role',"
         "'agent_id',ae.metadata_jsonb->'agent_id',"
         "'member_user_id',ae.metadata_jsonb->'member_user_id',"
+        "'proposal_id',ae.metadata_jsonb->'proposal_id',"
+        "'plugin_id',ae.metadata_jsonb->'plugin_id',"
         "'conversation_id',ae.metadata_jsonb->'conversation_id',"
         "'source_run_id',ae.metadata_jsonb->'source_run_id',"
         "'initiated_by_user_id',ae.metadata_jsonb->'initiated_by_user_id',"
@@ -628,13 +654,13 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
         "FROM audit_events ae WHERE "
         "(ae.resource_type='project' AND ae.resource_id=$1::text) OR "
         "(ae.resource_type='conversation' AND EXISTS (SELECT 1 FROM conversations c "
-        "WHERE c.id::text=ae.resource_id AND c.project_id=$1::uuid)) OR "
+        "WHERE c.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_visible_to("$3") + ")) OR "
         "(ae.resource_type='run' AND EXISTS (SELECT 1 FROM runs r JOIN conversations c ON c.id=r.conversation_id "
-        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid)) OR "
+        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_visible_to("$3") + ")) OR "
         "(ae.resource_type='capability_gap' AND EXISTS (SELECT 1 FROM capability_gaps g "
         "WHERE g.id::text=ae.resource_id AND g.project_id=$1::uuid)) "
         "ORDER BY ae.created_at DESC,ae.id DESC LIMIT $2::int",
-        {project_id, std::to_string(limit)});
+        {project_id, std::to_string(limit), user_id});
     Json items = Json::array();
     for (int row = 0; row < r.rows(); ++row) items.push_back(audit_event_json(r, row));
     return {{"items", items}};
@@ -994,7 +1020,7 @@ Json CoreService::listConversations(const std::string& user_id, const std::strin
         std::string("SELECT ") + kConversationColumns +
             " FROM conversations c JOIN agents a ON a.id=c.agent_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
-            "WHERE pm.user_id=$1 ORDER BY c.updated_at DESC, c.id",
+            "WHERE pm.user_id=$1 AND " + room_visible_to("$1") + " ORDER BY c.updated_at DESC, c.id",
         {user_id});
     Json items = Json::array();
     for (int row = 0; row < r.rows(); ++row) items.push_back(conversation_json(r, row));
@@ -1011,8 +1037,8 @@ Json CoreService::listProjectConversations(const std::string& user_id, const std
     auto r = s.query(
         std::string("SELECT ") + kConversationColumns +
             " FROM conversations c JOIN agents a ON a.id=c.agent_id "
-            "WHERE c.project_id=$1 ORDER BY c.updated_at DESC, c.id",
-        {project_id});
+            "WHERE c.project_id=$1 AND " + room_visible_to("$2") + " ORDER BY c.updated_at DESC, c.id",
+        {project_id, user_id});
     Json items = Json::array();
     for (int row = 0; row < r.rows(); ++row) items.push_back(conversation_json(r, row));
     return {{"items", items}};
@@ -1056,7 +1082,10 @@ Json CoreService::createConversation(const std::string& user_id, const Json& bod
 Json CoreService::createProjectConversation(const std::string& user_id, const std::string& project_id,
                                             const Json& body, const std::string& request_id)
 {
-    require_allowed_fields(body, {"agent_id", "title"});
+    require_allowed_fields(body, {"agent_id", "title", "visibility"});
+    const auto visibility = json_string(body, "visibility", "project");
+    if (visibility != "project" && visibility != "invited")
+        throw ServiceError(400, "VALIDATION_FAILED", "visibility must be project or invited");
     const std::string agent_id = json_string(body, "agent_id");
     require_uuid(project_id, "project_id");
     require_uuid(agent_id, "agent_id");
@@ -1076,8 +1105,8 @@ Json CoreService::createProjectConversation(const std::string& user_id, const st
 
         const std::string id = uuid4();
         s.query(
-            "INSERT INTO conversations(id,owner_id,agent_id,project_id,title) VALUES($1,$2,$3,$4,$5)",
-            {id, user_id, agent_id, project_id, title});
+            "INSERT INTO conversations(id,owner_id,agent_id,project_id,title,visibility) VALUES($1,$2,$3,$4,$5,$6)",
+            {id, user_id, agent_id, project_id, title, visibility});
         auto conversation = s.query(
             std::string("SELECT ") + kConversationColumns +
                 " FROM conversations c JOIN agents a ON a.id=c.agent_id WHERE c.id=$1",
@@ -1099,7 +1128,7 @@ Json CoreService::listMessages(const std::string& user_id, const std::string& co
     auto s = db_.session();
     auto conversation = s.query("SELECT project_id::text FROM conversations WHERE id=$1", {conversation_id});
     if (conversation.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
-    requireProjectRole(s, conversation.get(0, 0), user_id, false,
+    requireRoomRole(s, conversation.get(0, 0), conversation_id, user_id, false,
                        "message.list", request_id);
     auto r = s.query(std::string("SELECT ") + kMessageColumns +
                          " FROM messages m WHERE m.conversation_id=$1 AND m.seq>$2 "
@@ -1148,7 +1177,7 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
         const std::string project_id = conversation_project.get(0, 0);
         // ponytail: project row lock serializes conversation writes with member/agent removal;
         // narrow to per-conversation locks if project-level write throughput becomes a problem.
-        const std::string role = requireProjectRole(s, project_id, user_id, true,
+        const std::string role = requireRoomRole(s, project_id, conversation_id, user_id, true,
                                                      "message.send", request_id);
         auto project = s.query("SELECT status FROM projects WHERE id=$1", {project_id});
         if (project.rows() != 1 || project.get(0, 0) != "active")
@@ -1168,7 +1197,7 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
         }
 
         const std::string provider_id = requireProjectAgent(
-            s, project_id, target_agent_id, user_id, "message.send", request_id);
+            s, project_id, target_agent_id, user_id, "message.send", request_id, conversation_id);
         auto active = s.query(
             "SELECT 1 FROM runs WHERE conversation_id=$1 AND status IN ('queued','running') LIMIT 1",
             {conversation_id});
@@ -1237,7 +1266,7 @@ Json CoreService::retryRun(const std::string& user_id, const std::string& run_id
             throw ServiceError(403, "FORBIDDEN", "run is not accessible");
         const std::string project_id = initial.get(0, 0);
         const std::string conversation_id = initial.get(0, 1);
-        const std::string role = requireProjectRole(s, project_id, user_id, true,
+        const std::string role = requireRoomRole(s, project_id, conversation_id, user_id, true,
                                                      "run.retry", request_id);
         auto project = s.query("SELECT status FROM projects WHERE id=$1", {project_id});
         if (project.rows() != 1 || project.get(0, 0) != "active")
@@ -1297,7 +1326,7 @@ Json CoreService::retryRun(const std::string& user_id, const std::string& run_id
             throw ServiceError(409, "CONFLICT", "only failed or cancelled runs can be retried");
 
         const std::string provider_id = requireProjectAgent(
-            s, project_id, old.get(0, 0), user_id, "run.retry", request_id);
+            s, project_id, old.get(0, 0), user_id, "run.retry", request_id, conversation_id);
         auto active = s.query(
             "SELECT 1 FROM runs WHERE conversation_id=$1 AND status IN ('queued','running') LIMIT 1",
             {conversation_id});
@@ -1348,13 +1377,13 @@ Json CoreService::cancelRun(const std::string& user_id, const std::string& run_i
     s.begin();
     try {
         auto access = s.query(
-            "SELECT c.project_id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
+            "SELECT c.project_id::text,c.id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
             "WHERE r.id=$1",
             {run_id});
         if (access.rows() != 1)
             throw ServiceError(403, "FORBIDDEN", "run is not accessible");
         const std::string project_id = access.get(0, 0);
-        const std::string role = requireProjectRole(s, project_id, user_id, true,
+        const std::string role = requireRoomRole(s, project_id, access.get(0, 1), user_id, true,
                                                      "run.cancel", request_id);
         auto r = s.query(
             std::string("SELECT ") + kRunColumns +
@@ -1403,12 +1432,12 @@ Json CoreService::getRun(const std::string& user_id, const std::string& run_id,
     require_uuid(run_id, "run_id");
     auto s = db_.session();
     auto access = s.query(
-        "SELECT c.project_id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
+        "SELECT c.project_id::text,c.id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
         "WHERE r.id=$1",
         {run_id});
     if (access.rows() != 1)
         throw ServiceError(403, "FORBIDDEN", "run is not accessible");
-    requireProjectRole(s, access.get(0, 0), user_id, false,
+    requireRoomRole(s, access.get(0, 0), access.get(0, 1), user_id, false,
                        "run.read", request_id);
     auto r = s.query(std::string("SELECT ") + kRunColumns + " FROM runs r WHERE r.id=$1", {run_id});
     if (r.rows() != 1)
@@ -1422,12 +1451,12 @@ Json CoreService::listRunEvents(const std::string& user_id, const std::string& r
     require_uuid(run_id, "run_id");
     auto s = db_.session();
     auto access = s.query(
-        "SELECT c.project_id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
+        "SELECT c.project_id::text,c.id::text FROM runs r JOIN conversations c ON c.id=r.conversation_id "
         "WHERE r.id=$1",
         {run_id});
     if (access.rows() != 1)
         throw ServiceError(403, "FORBIDDEN", "run is not accessible");
-    requireProjectRole(s, access.get(0, 0), user_id, false,
+    requireRoomRole(s, access.get(0, 0), access.get(0, 1), user_id, false,
                        "run.events", request_id);
     auto r = s.query(
         "SELECT seq::text,event_type,payload_jsonb::text,request_id,"
@@ -1452,7 +1481,7 @@ Json CoreService::listConversationEvents(const std::string& user_id, const std::
     auto conversation = s.query("SELECT project_id::text FROM conversations WHERE id=$1", {conversation_id});
     if (conversation.rows() != 1)
         throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
-    requireProjectRole(s, conversation.get(0, 0), user_id, false,
+    requireRoomRole(s, conversation.get(0, 0), conversation_id, user_id, false,
                        "conversation.events", request_id);
     const std::string tail = s.query(
         "SELECT COALESCE(MAX(seq),0) FROM conversation_events WHERE conversation_id=$1",
@@ -1560,13 +1589,18 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
         "SELECT r.agent_id::text,r.conversation_id::text,a.system_prompt,p.provider_type,p.model_name,"
         "COALESCE(p.base_url,''),COALESCE(p.secret_ref,''),r.trigger_message_id::text,"
         "(extract(epoch FROM j.lease_until)*1000)::bigint::text,j.attempt_count,j.max_attempts,"
-        "c.project_id::text,a.owner_id::text,r.initiated_by_user_id::text "
+        "c.project_id::text,a.owner_id::text,r.initiated_by_user_id::text,r.cancel_requested "
         "FROM jobs j JOIN runs r ON r.id=j.run_id JOIN conversations c ON c.id=r.conversation_id "
         "JOIN agents a ON a.id=r.agent_id "
         "JOIN model_providers p ON p.id=r.model_provider_id WHERE j.id=$1 AND r.id=$2 "
-        "AND j.lease_token=$3 AND j.status='running' AND j.lease_until>now()",
+        "AND j.lease_token=$3 AND j.status='running' AND j.lease_until>now() "
+        "AND (r.cancel_requested OR c.visibility='project' OR ("
+        "EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=c.project_id AND pm.user_id=a.owner_id) AND "
+        "EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=c.project_id AND pm.user_id=r.initiated_by_user_id) AND "
+        + room_visible_to("a.owner_id") + " AND " + room_visible_to("r.initiated_by_user_id") + "))",
         {job_id, run_id, lease_token});
     if (r.rows() != 1) throw ServiceError(409, "JOB_LEASE_INVALID", "job lease is invalid or expired", true);
+    if (r.get(0, 14) == "t") throw ServiceError(409, "RUN_CANCELLED", "run cancellation requested");
     auto history = s.query(
         "SELECT m.id::text,m.role,m.sender_type,m.content,m.seq::text FROM messages m "
         "JOIN messages trigger ON trigger.id=$2 WHERE m.conversation_id=$1 AND m.seq<=trigger.seq "
@@ -1692,7 +1726,7 @@ Json CoreService::updateJobStatus(const std::string& job_id, const std::string& 
             throw ServiceError(409, "JOB_LEASE_INVALID", "job lease is invalid or expired", true);
 
         std::string effective = status;
-        if (r.get(0, 4) == "t" && effective == "succeeded") effective = "cancelled";
+        if (r.get(0, 4) == "t") effective = "cancelled";
         if (effective == "succeeded" && trim(final_content).empty())
             throw ServiceError(400, "VALIDATION_FAILED", "successful runs require final content");
         if (effective == "failed" && retryable_error(error_code) &&
@@ -1768,7 +1802,7 @@ std::pair<bool, std::string> CoreService::checkPermission(const std::string& act
             "SELECT pm.role,p.status FROM conversations c "
             "JOIN projects p ON p.id=c.project_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
-            "WHERE c.project_id=$1 AND c.id=$2 AND pm.user_id=$3",
+            "WHERE c.project_id=$1 AND c.id=$2 AND pm.user_id=$3 AND " + room_visible_to("$3"),
             {project_id, resource_id, actor_user_id});
     } else if (resource_type == "RUN") {
         r = s.query(
@@ -1776,7 +1810,7 @@ std::pair<bool, std::string> CoreService::checkPermission(const std::string& act
             "FROM runs r JOIN conversations c ON c.id=r.conversation_id "
             "JOIN projects p ON p.id=c.project_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
-            "WHERE c.project_id=$1 AND r.id=$2 AND pm.user_id=$3",
+            "WHERE c.project_id=$1 AND r.id=$2 AND pm.user_id=$3 AND " + room_visible_to("$3"),
             {project_id, resource_id, actor_user_id});
     } else {
         return {false, "unsupported resource type"};

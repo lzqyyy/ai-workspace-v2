@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,11 +18,16 @@ from shared_conversation import expect_error  # noqa: E402
 
 def read_conversation_events(client: Client, conversation_id: str, after: int = 0, limit: int = 1,
                              timeout: float = 10, opened: threading.Event | None = None):
+    return read_live_events(client, f"/api/v1/conversations/{conversation_id}/events", after, limit, timeout, opened)
+
+
+def read_live_events(client: Client, path: str, after: int = 0, limit: int = 1,
+                     timeout: float = 10, opened: threading.Event | None = None):
     query = urllib.parse.urlencode({
         "request_id": f"conversation-sse-{uuid.uuid4()}",
         "after": after,
     })
-    request = urllib.request.Request(f"{BASE}/api/v1/conversations/{conversation_id}/events?{query}")
+    request = urllib.request.Request(f"{BASE}{path}?{query}")
     request.add_header("Accept", "text/event-stream")
     request.add_header("X-Request-ID", f"conversation-sse-{uuid.uuid4()}")
     events = []
@@ -41,7 +48,7 @@ def read_conversation_events(client: Client, conversation_id: str, after: int = 
             elif line == "" and event_data:
                 envelope = json.loads(event_data)
                 if event_name and envelope.get("type") != event_name:
-                    raise AssertionError("Conversation SSE event name does not match envelope type")
+                    raise AssertionError("SSE event name does not match envelope type")
                 events.append(envelope)
                 event_name = ""
                 event_data = ""
@@ -70,29 +77,27 @@ def main() -> int:
     )
     conversation_id = conversation["id"]
 
-    opened = threading.Event()
-    received = []
-    errors = []
-
-    def watch():
-        try:
-            received.extend(read_conversation_events(editor, conversation_id, after=0, limit=1, timeout=15, opened=opened))
-        except Exception as error:  # retained for the main assertion
-            errors.append(error)
-
-    watcher = threading.Thread(target=watch, daemon=True)
-    watcher.start()
-    assert opened.wait(5), "Conversation stream did not open"
+    subscriber_count = int(os.environ.get("WORKSPACE_SSE_SUBSCRIBERS", "4"))
+    assert subscriber_count > 0, "WORKSPACE_SSE_SUBSCRIBERS must be positive"
+    opened = [threading.Event() for _ in range(subscriber_count)]
     request_id = f"realtime-{uuid.uuid4()}"
-    started = time.monotonic()
-    sent = send(owner, conversation_id, owner_agent["id"], "realtime message", request_id)
-    watcher.join(10)
-    assert not watcher.is_alive(), "Conversation stream did not deliver an event"
-    if errors:
-        raise errors[0]
-    assert received, "Conversation stream delivered no run.available event"
-    event = received[0]
-    latency = time.monotonic() - started
+
+    def watch(ready: threading.Event):
+        events = read_conversation_events(editor, conversation_id, timeout=15, opened=ready)
+        assert len(events) == 1, "Conversation stream did not deliver exactly one event"
+        return events[0], time.monotonic()
+
+    with ThreadPoolExecutor(max_workers=subscriber_count) as executor:
+        watchers = [executor.submit(watch, ready) for ready in opened]
+        assert all(ready.wait(5) for ready in opened), "Conversation stream did not open"
+        started = time.monotonic()
+        sent = send(owner, conversation_id, owner_agent["id"], "realtime message", request_id)
+        received = [watcher.result(timeout=15) for watcher in watchers]
+
+    event = received[0][0]
+    assert all(envelope == event for envelope, _ in received), "Subscribers received different events"
+    latencies = sorted(timestamp - started for _, timestamp in received)
+    latency = latencies[-1]
     assert latency < 2.0, f"run.available latency exceeded budget: {latency:.3f}s"
     assert event["type"] == "run.available"
     assert event["conversation_id"] == conversation_id
@@ -140,6 +145,8 @@ def main() -> int:
         "retry_run_id": retried["run_id"],
         "target_agent_id": payload["target_agent_id"],
         "latency_ms": round(latency * 1000, 1),
+        "subscribers": subscriber_count,
+        "latency_p95_ms": round(latencies[(95 * subscriber_count + 99) // 100 - 1] * 1000, 1),
         "retry_event": True,
         "duplicate_no_event": True,
         "replay": True,

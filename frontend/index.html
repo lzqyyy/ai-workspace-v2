@@ -56,9 +56,13 @@
           <span id="role-badge" class="role-badge">—</span>
         </button>
 
+        <label class="compact-label">新房间访问范围
+          <select id="room-visibility"><option value="project">Project 共享</option><option value="invited">仅受邀成员</option></select>
+        </label>
         <button id="new-conversation" class="button primary wide" type="button"><span>＋</span> 新建共享对话</button>
-        <div class="side-label"><span>共享会话</span><span id="conversation-count">0</span></div>
-        <nav id="conversation-list" class="conversation-list" aria-label="共享会话列表"></nav>
+        <button id="room-project-tools" class="button ghost wide" type="button">房间邀请与插件</button>
+        <div class="side-label"><span>会话</span><span id="conversation-count">0</span></div>
+        <nav id="conversation-list" class="conversation-list" aria-label="会话列表"></nav>
 
         <div class="sidebar-bottom">
           <label class="agent-picker">发送给 Project Agent
@@ -78,6 +82,7 @@
             <p id="conversation-subtitle" class="muted">Project 成员共享完整消息历史</p>
           </div>
           <div class="run-state" id="run-state"><span class="dot"></span><span id="run-state-text">空闲</span></div>
+          <button id="open-room-workspace" class="button ghost small hidden" type="button">房间协作</button>
         </header>
 
         <section id="message-stage" class="message-stage">
@@ -178,6 +183,16 @@
     </div>
   </dialog>
 
+  <dialog id="room-workspace-dialog" class="dialog wide-dialog" aria-labelledby="room-workspace-title">
+    <div class="dialog-content">
+      <div class="dialog-head">
+        <h2 id="room-workspace-title">房间协作</h2>
+        <button class="icon-button" type="button" data-close-dialog="room-workspace-dialog" aria-label="关闭">×</button>
+      </div>
+      <p id="room-workspace-error" class="form-error" role="alert"></p>
+      <div id="room-workspace-content" aria-busy="false"></div>
+    </div>
+  </dialog>
   <div id="toast" class="toast hidden" role="status"></div>
   <script type="module" src="/app.js"></script>
 </body>

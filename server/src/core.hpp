@@ -23,7 +23,7 @@ public:
 
     Json login(const std::string& username, const std::string& password, const std::string& request_id);
     void logout(const std::string& token, const std::string& user_id, const std::string& request_id);
-    AuthSession authenticate(const std::string& token);
+    AuthSession authenticate(const std::string& token, bool touch = true);
     Json currentUser(const std::string& user_id);
 
     Json listAgents(const std::string& user_id, const std::string& request_id);
@@ -60,6 +60,15 @@ public:
     Json createConversation(const std::string& user_id, const Json& body, const std::string& request_id);
     Json createProjectConversation(const std::string& user_id, const std::string& project_id, const Json& body,
                                    const std::string& request_id);
+    Json listRoomInvitations(const std::string& user_id, const std::string& project_id, const std::string& request_id);
+    Json getRoomWorkspace(const std::string& user_id, const std::string& conversation_id, const std::string& request_id,
+                          bool reminders_only = false);
+    Json updateRoomWorkspace(const std::string& user_id, const std::string& conversation_id, const Json& body,
+                             const std::string& request_id);
+    Json listRoomPlugins(const std::string& user_id, const std::string& project_id, const std::string& request_id);
+    Json updateRoomPlugin(const std::string& user_id, const std::string& project_id, const std::string& plugin_id,
+                          const Json& body, const std::string& request_id);
+    void createReviewReminders(int minimum_age_seconds);
     Json listMessages(const std::string& user_id, const std::string& conversation_id, long long after_seq, int limit, const std::string& request_id);
     Json sendMessage(const std::string& user_id, const std::string& conversation_id, const Json& body,
                      const std::string& client_request_id, const std::string& request_id);
@@ -100,7 +109,10 @@ private:
                                    const std::string& request_id);
     std::string requireProjectAgent(PgSession& session, const std::string& project_id, const std::string& agent_id,
                                     const std::string& user_id, const std::string& attempted_action,
-                                    const std::string& request_id);
+                                    const std::string& request_id, const std::string& conversation_id = {});
+    std::string requireRoomRole(PgSession& session, const std::string& project_id, const std::string& conversation_id,
+                                const std::string& user_id, bool lock_project, const std::string& action,
+                                const std::string& request_id);
     static void require_uuid(const std::string& value, const std::string& field);
     static void require_text(const std::string& value, const std::string& field, std::size_t max_length);
     static bool retryable_error(const std::string& error_code);

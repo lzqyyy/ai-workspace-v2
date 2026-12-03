@@ -30,6 +30,7 @@ services:
       HTTP_PORT: 8080
       GRPC_HOST: 0.0.0.0
       GRPC_PORT: 50051
+      GRPC_WORKER_TOKEN: ${GRPC_WORKER_TOKEN:-}
       FRONTEND_DIR: /app/frontend
       MIGRATIONS_DIR: /app/migrations
       APP_ORIGIN: "${APP_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}"
@@ -56,6 +57,7 @@ services:
       dockerfile: worker/Dockerfile
     environment:
       GRPC_ADDR: core:50051
+      GRPC_WORKER_TOKEN: ${GRPC_WORKER_TOKEN:-}
       WORKER_ID: worker-1
       MOCK_DELAY_MS: ${MOCK_DELAY_MS:-250}
       MODEL_TIMEOUT_MS: ${MODEL_TIMEOUT_MS:-120000}

@@ -32,7 +32,7 @@ let state = {
   conversationEventSource: null, conversationStreamOpen: false, conversationEventCursor: 0, conversationEventCursorTrusted: false, conversationEventResyncingId: null,
   lastRunId: null, lastRunOwnerId: null, terminalRuns: new Set(), retrying: false, sending: false,
   cancelling: false, retryVisible: false, pollTimer: null, messageLoadSeq: 0, toastTimer: null,
-  capabilityGaps: []
+  capabilityGaps: [], capabilityGapError: '', capabilityGapLoadSeq: 0, projectLoadSeq: 0
 };
 
 function domainReducer(current, action) {
@@ -202,24 +202,28 @@ function renderProjectSelect() {
 function resetProjectSelection() {
   closeConversationStream();
   closeRunStream(); dispatch({type:'run.clear'});
-  state.project = null; state.role = null; state.members = []; state.capabilityGaps = []; dispatch({type:'agents.snapshot', items:[]}); dispatch({type:'conversations.snapshot', items:[]}); dispatch({type:'messages.snapshot', items:[]});
+  state.projectLoadSeq++;
+  state.project = null; state.role = null; state.members = []; state.capabilityGaps = []; state.capabilityGapError = ''; dispatch({type:'agents.snapshot', items:[]}); dispatch({type:'conversations.snapshot', items:[]}); dispatch({type:'messages.snapshot', items:[]});
   state.activeConversation = null; dispatch({type:'targetAgent.set', agentId:null}); els.projectName.textContent = '未选择 Project';
   els.projectDescription.textContent = '创建或加入 Project 后开始协作'; els.roleBadge.textContent = '—'; els.roleBadge.className = 'role-badge';
   els.userRole.textContent = '未加入 Project'; renderConversations(); renderAgents(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); clearConversationView(); applyPermissions();
 }
 async function selectProject(projectId) {
   if (!projectId) return;
+  const loadSeq = ++state.projectLoadSeq;
   closeConversationStream();
   closeRunStream(); dispatch({type:'run.clear'});
   const encoded = encodeURIComponent(projectId);
-  const [project, members, agents, conversations, gaps] = await Promise.all([
+  const [project, members, agents, conversations] = await Promise.all([
     api(`/api/v1/projects/${encoded}`), api(`/api/v1/projects/${encoded}/members`),
-    api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`),
-    api(`/api/v1/projects/${encoded}/capability-gaps`)
+    api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`)
   ]);
-  state.project = project; state.members = members.items || []; state.capabilityGaps = gaps.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []});
+  if (loadSeq !== state.projectLoadSeq) return;
+  state.project = project; state.members = members.items || []; state.capabilityGaps = []; state.capabilityGapError = '';
+  dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []});
   state.role = currentMember()?.role || null; localStorage.setItem('workspace.projectId', project.id);
   renderProjectSelect(); renderProjectHeader(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); renderAgents(); renderConversations(); applyPermissions(); startPolling();
+  void reloadCapabilityGaps(true);
   const rememberedConversation = localStorage.getItem(`workspace.conversation.${project.id}`);
   const conversation = state.conversations.find((item) => item.id === rememberedConversation) || state.conversations[0];
   if (conversation) await selectConversation(conversation.id); else clearConversationView();
@@ -293,6 +297,14 @@ function capabilityGapPayload(form) {
 }
 function renderCapabilityGaps() {
   els.capabilityGapList.replaceChildren();
+  if (state.capabilityGapError) {
+    const error = document.createElement('p');
+    error.className = 'form-error';
+    error.setAttribute('role', 'alert');
+    error.textContent = state.capabilityGapError;
+    els.capabilityGapList.append(error);
+    return;
+  }
   if (!state.capabilityGaps.length) {
     const empty = document.createElement('div'); empty.className = 'gap-empty'; empty.textContent = '暂无能力缺口。owner 可以先人工补录一张草稿。';
     els.capabilityGapList.append(empty); return;
@@ -364,6 +376,7 @@ function updateEmptyState() {
 }
 function clearConversationView() {
   state.activeConversation = null; dispatch({type:'messages.snapshot', items:[]}); els.messages.replaceChildren();
+  $('open-room-workspace')?.classList.add('hidden');
   els.conversationTitle.textContent = state.project ? '选择一个共享会话' : '选择一个 Project';
   els.conversationSubtitle.textContent = 'Project 成员共享完整消息历史'; updateEmptyState();
 }
@@ -371,8 +384,15 @@ async function selectConversation(id) {
   const conversation = state.conversations.find((item) => item.id === id); if (!conversation) return;
   document.querySelector?.('.sidebar')?.classList.remove('open');
   state.activeConversation = conversation; dispatch({type:'messages.snapshot', items:[]}); localStorage.setItem(`workspace.conversation.${state.project.id}`, conversation.id);
+  const workspaceButton = $('open-room-workspace');
+  if (workspaceButton) {
+    workspaceButton.classList.remove('hidden');
+    workspaceButton.textContent = '房间协作';
+  }
   renderConversations(); els.emptyState.classList.add('hidden'); els.messages.classList.remove('hidden');
-  els.conversationTitle.textContent = conversation.title; els.conversationSubtitle.textContent = `${state.project.name} · ${state.role} · ${state.projectAgents.length} 个 Project Agent`;
+  els.conversationTitle.textContent = conversation.title;
+  const accessLabel = conversation.visibility === 'invited' ? '仅受邀成员' : 'Project 共享';
+  els.conversationSubtitle.textContent = `${state.project.name} · ${accessLabel} · ${state.role}`;
   clearError(); connectConversationStream(); await loadMessages(true); if (state.run?.conversationId === id && !state.eventSource) connectRun(); startPolling();
 }
 function messageSenderName(message) {
@@ -545,12 +565,222 @@ async function createConversation() {
   if (!state.project) { openProjectDialog(); return; }
   if (!canWrite()) { toast('viewer 不能创建共享会话'); return; }
   if (!state.projectAgents.length || !state.targetAgentId) { openProjectSettings(); return; }
+  const visibility = $('room-visibility')?.value || 'project';
+  const projectId = state.project.id;
   try {
-    const conversation = await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/conversations`, {
-      method: 'POST', body: JSON.stringify({agent_id: state.targetAgentId, title: `共享对话 ${new Date().toLocaleDateString('zh-CN')}`})
+    const roomName = visibility === 'invited' ? '受邀房间' : '共享对话';
+    const conversation = await api(`/api/v1/projects/${encodeURIComponent(projectId)}/conversations`, {
+      method: 'POST', body: JSON.stringify({agent_id: state.targetAgentId, visibility, title: `${roomName} ${new Date().toLocaleDateString('zh-CN')}`})
     });
-    dispatch({type:'conversation.upsert', conversation}); renderConversations(); await selectConversation(conversation.id); toast('共享会话已创建');
+    if (state.project?.id !== projectId) return;
+    dispatch({type:'conversation.upsert', conversation}); renderConversations(); await selectConversation(conversation.id); toast(`${roomName}已创建`);
   } catch (error) { toast(error.message); }
+}
+
+const roomPluginLabels = {'doc-stats': '文档统计', 'review-reminder': '待审变更提醒'};
+const proposalLabels = {pending: '待审阅', accepted: '已接受', rejected: '已拒绝'};
+
+function roomElement(tag, text, className = '') {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+function roomButton(text, run) {
+  const button = roomElement('button', text, 'button ghost small');
+  button.type = 'button';
+  button.addEventListener('click', run);
+  return button;
+}
+
+function roomSection(root, title) {
+  const section = roomElement('section', '', 'settings-section');
+  section.append(roomElement('h3', title));
+  root.append(section);
+  return section;
+}
+
+function roomWorkspacePath(id) {
+  return `/api/v1/conversations/${encodeURIComponent(id)}/workspace`;
+}
+
+async function openRoomWorkspace(conversation = null) {
+  const project = state.project;
+  if (!project) return;
+  const dialog = $('room-workspace-dialog');
+  const root = $('room-workspace-content');
+  const errorText = $('room-workspace-error');
+  const projectPath = `/api/v1/projects/${encodeURIComponent(project.id)}`;
+  const roomPath = conversation && roomWorkspacePath(conversation.id);
+  const current = () => dialog.open && state.project?.id === project.id &&
+    (!conversation || state.activeConversation?.id === conversation.id);
+  $('room-workspace-title').textContent = conversation?.title || '房间邀请与插件';
+  errorText.textContent = '';
+  root.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+  root.setAttribute('aria-busy', 'true');
+  const post = async (path, action, fields = {}) => {
+    if (!current() || root.inert) return;
+    root.inert = true;
+    errorText.textContent = '';
+    try {
+      await api(path, {method: 'POST', body: JSON.stringify({action, ...fields})});
+      if (!current()) return;
+      if (action === 'accept_invitation') await refreshProjectData();
+      if (current()) await openRoomWorkspace(conversation);
+    } catch (error) { if (current()) errorText.textContent = error.message; }
+    finally { root.inert = false; }
+  };
+  try {
+    const [plugins, data] = await Promise.all([
+      api(`${projectPath}/room-plugins`),
+      api(roomPath || `${projectPath}/room-invitations`)
+    ]);
+    if (!current()) return;
+    if (!conversation) {
+      const inbox = roomSection(root, '待接受邀请');
+      if (!data.items.length) inbox.append(roomElement('p', '暂无房间邀请', 'muted'));
+      for (const invite of data.items) {
+        const row = roomElement('div', invite.title, 'settings-row');
+        if (projectActive()) row.append(roomButton('接受邀请', () => post(roomWorkspacePath(invite.conversation_id), 'accept_invitation')));
+        inbox.append(row);
+      }
+      const catalog = roomSection(root, '项目插件');
+      for (const plugin of plugins.items) {
+        const status = plugin.enabled ? '已启用' : plugin.installed ? '已停用' : '未安装';
+        const row = roomElement('div', `${roomPluginLabels[plugin.id]} · ${status}`, 'settings-row');
+        if (canManage()) {
+          const [label, action] = !plugin.installed ? ['安装', 'install'] : plugin.enabled ? ['停用', 'disable'] : ['启用', 'enable'];
+          row.append(roomButton(label, () => post(`${projectPath}/room-plugins/${plugin.id}`, action)));
+        }
+        catalog.append(row);
+      }
+      return;
+    }
+
+    const edit = canWrite() && conversation.status === 'active';
+    const manage = edit && data.can_manage;
+    const act = (action, fields) => post(roomPath, action, fields);
+    const doc = roomSection(root, `共享文档 · 版本 ${data.document.version}`);
+    const editor = roomElement('textarea', '');
+    editor.value = data.document.content;
+    editor.rows = 8;
+    editor.maxLength = 32000;
+    editor.readOnly = !edit;
+    editor.setAttribute('aria-label', '共享文档正文');
+    doc.append(editor);
+    if (data.can_invoke_doc_stats) {
+      const result = roomElement('p', '', 'muted');
+      result.setAttribute('role', 'status');
+      const statsButton = roomButton('统计已保存的文档', async () => {
+        statsButton.disabled = true;
+        result.textContent = '';
+        errorText.textContent = '';
+        try {
+          const response = await api(roomPath, {method: 'POST', body: JSON.stringify({action: 'invoke_doc_stats'})});
+          if (!current()) return;
+          const stats = response.document_stats;
+          result.textContent = `${stats.characters} 字符 · ${stats.lines} 行`;
+        } catch (error) { if (current()) errorText.textContent = error.message; }
+        finally { statsButton.disabled = false; }
+      });
+      doc.append(statsButton, result);
+    }
+    if (edit) {
+      const actions = roomElement('div', '', 'dialog-actions');
+      const change = (action) => act(action, {base_version: data.document.version, content: editor.value});
+      actions.append(roomButton('提交变更审阅', () => change('propose')), roomButton('直接保存', () => change('save_document')));
+      doc.append(actions);
+    }
+    if (data.versions.length) {
+      const history = roomSection(root, '历史版本');
+      for (const version of data.versions) {
+        const entry = roomElement('details', '');
+        entry.append(roomElement('summary', `版本 ${version.version}`), roomElement('pre', version.content, 'room-document-preview'));
+        if (edit && version.version !== data.document.version)
+          entry.append(roomButton('恢复为新版本', () => act('restore_document', {base_version: data.document.version, version: version.version})));
+        history.append(entry);
+      }
+    }
+    const review = roomSection(root, '变更审阅');
+    for (const reminder of data.reminders) review.append(roomElement('p', reminder.message, 'muted'));
+    if (!data.proposals.length) review.append(roomElement('p', '暂无变更提案', 'muted'));
+    for (const proposal of data.proposals) {
+      const entry = roomElement('details', '');
+      const base = data.versions.find((version) => version.version === proposal.base_version);
+      entry.append(roomElement('summary', `${proposalLabels[proposal.status]} · 基于版本 ${proposal.base_version}`));
+      if (base || proposal.base_version === 0)
+        entry.append(roomElement('h4', '原文'), roomElement('pre', base?.content || '', 'room-document-preview'));
+      entry.append(roomElement('h4', '提案正文'), roomElement('pre', proposal.content, 'room-document-preview'));
+      if (manage && proposal.status === 'pending') {
+        entry.append(roomButton('接受', () => act('accept_proposal', {proposal_id: proposal.id})),
+          roomButton('拒绝', () => act('reject_proposal', {proposal_id: proposal.id})));
+      }
+      review.append(entry);
+    }
+    if (manage && conversation.visibility === 'invited') {
+      const invitations = roomSection(root, '房间成员与邀请');
+      const picker = roomElement('select', '');
+      picker.setAttribute('aria-label', '邀请 Project 成员');
+      const nameOf = (id) => state.members.find((member) => member.user_id === id)?.user?.display_name || id;
+      for (const member of state.members) {
+        if (member.user_id === conversation.owner_id || data.invitations.some((invite) => invite.user_id === member.user_id)) continue;
+        const option = roomElement('option', nameOf(member.user_id));
+        option.value = member.user_id;
+        picker.append(option);
+      }
+      if (picker.options.length)
+        invitations.append(picker, roomButton('发送邀请', () => act('invite', {user_id: picker.value})));
+      for (const invite of data.invitations) {
+        const row = roomElement('div', `${nameOf(invite.user_id)} · ${invite.accepted ? '已加入' : '待接受'}`, 'settings-row');
+        row.append(roomButton('撤销', () => act('revoke_invitation', {user_id: invite.user_id})));
+        invitations.append(row);
+      }
+    }
+    if (manage && plugins.items.some((plugin) => plugin.installed)) {
+      const grants = roomSection(root, '房间插件授权');
+      for (const plugin of plugins.items.filter((item) => item.installed)) {
+        if (plugin.id === 'doc-stats') {
+          const picker = roomElement('select', '');
+          picker.setAttribute('aria-label', '文档统计授权对象');
+          const nameOf = (id) => state.members.find((member) => member.user_id === id)?.user?.display_name || id;
+          const statsMembers = state.members.filter(({user_id: id}) => conversation.visibility !== 'invited' ||
+            id === conversation.owner_id || data.invitations.some((invite) => invite.user_id === id && invite.accepted));
+          for (const {user_id: id} of statsMembers) {
+            if (data.document_stats_grantees.includes(id)) continue;
+            const option = roomElement('option', nameOf(id));
+            option.value = id;
+            picker.append(option);
+          }
+          grants.append(roomElement('h4', roomPluginLabels[plugin.id]));
+          if (picker.options.length)
+            grants.append(picker, roomButton('授权成员', () => act('grant_plugin', {plugin_id: plugin.id, user_id: picker.value})));
+          for (const id of data.document_stats_grantees) {
+            const row = roomElement('div', nameOf(id), 'settings-row');
+            row.append(roomButton('撤销文档统计授权', () => act('revoke_plugin', {plugin_id: plugin.id, user_id: id})));
+            grants.append(row);
+          }
+          continue;
+        }
+        const granted = data.plugin_grants.includes(plugin.id);
+        const row = roomElement('div', roomPluginLabels[plugin.id], 'settings-row');
+        row.append(roomButton(granted ? '撤销授权' : '授权', () => act(granted ? 'revoke_plugin' : 'grant_plugin', {plugin_id: plugin.id})));
+        grants.append(row);
+      }
+    }
+  } catch (error) { if (current()) errorText.textContent = error.message; }
+  finally { if (current()) root.setAttribute('aria-busy', 'false'); }
+}
+
+async function refreshRoomReminderBadge() {
+  const id = state.activeConversation?.id;
+  if (!id || document.hidden) return;
+  try {
+    const data = await api(`${roomWorkspacePath(id)}?reminders=1`);
+    if (state.activeConversation?.id !== id) return;
+    $('open-room-workspace').textContent = data.reminders.length ? `房间协作 · ${data.reminders.length} 待审` : '房间协作';
+  } catch { /* The workspace dialog surfaces authorization and connection errors. */ }
 }
 async function createAgent(event) {
   event.preventDefault(); els.agentError.textContent = ''; els.agentSubmit.disabled = true;
@@ -722,10 +952,21 @@ function openCapabilityGapForm() {
   els.gapPriority.value = 'medium'; els.gapCriteria.value = ''; els.capabilityGapForm.classList.remove('hidden');
   els.gapCapability.focus();
 }
-async function reloadCapabilityGaps() {
+async function reloadCapabilityGaps(background = false) {
   if (!state.project) return;
-  const data = await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/capability-gaps`);
-  state.capabilityGaps = data.items || []; renderCapabilityGaps(); applyPermissions();
+  const projectId = state.project.id;
+  const loadSeq = ++state.capabilityGapLoadSeq;
+  try {
+    const data = await api(`/api/v1/projects/${encodeURIComponent(projectId)}/capability-gaps`);
+    if (state.project?.id !== projectId || loadSeq !== state.capabilityGapLoadSeq) return;
+    state.capabilityGaps = data.items || [];
+    state.capabilityGapError = '';
+  } catch (error) {
+    if (state.project?.id !== projectId || loadSeq !== state.capabilityGapLoadSeq) return;
+    if (!background) throw error;
+    state.capabilityGapError = `能力缺口加载失败：${error.message}`;
+  }
+  renderCapabilityGaps(); applyPermissions();
 }
 async function createCapabilityGap(event) {
   event.preventDefault(); if (!canManage()) return; els.settingsError.textContent = '';
@@ -796,10 +1037,15 @@ async function archiveCurrentProject() {
   } catch (error) { els.settingsError.textContent = error.message; }
 }
 async function refreshProjectData() {
-  if (!state.project) return; const encoded = encodeURIComponent(state.project.id);
-  const [members, agents, conversations, gaps] = await Promise.all([api(`/api/v1/projects/${encoded}/members`), api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`), api(`/api/v1/projects/${encoded}/capability-gaps`)]);
-  state.members = members.items || []; state.capabilityGaps = gaps.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []}); state.role = currentMember()?.role || null;
+  if (!state.project) return;
+  const projectId = state.project.id;
+  const encoded = encodeURIComponent(projectId);
+  const loadSeq = state.projectLoadSeq;
+  const [members, agents, conversations] = await Promise.all([api(`/api/v1/projects/${encoded}/members`), api(`/api/v1/projects/${encoded}/agents`), api(`/api/v1/projects/${encoded}/conversations`)]);
+  if (state.project?.id !== projectId || loadSeq !== state.projectLoadSeq) return;
+  state.members = members.items || []; dispatch({type:'agents.snapshot', items:agents.items || []}); dispatch({type:'conversations.snapshot', items:conversations.items || []}); state.role = currentMember()?.role || null;
   renderProjectHeader(); renderMembers(); renderProjectAgents(); renderCapabilityGaps(); renderAgents(); renderConversations(); applyPermissions();
+  void reloadCapabilityGaps(true);
 }
 async function addMember(event) {
   event.preventDefault(); els.settingsError.textContent = '';
@@ -834,6 +1080,12 @@ async function removeProjectAgent(agentId) {
 function showAgentDialog() { els.agentError.textContent = ''; els.agentName.value = ''; els.agentPrompt.value = ''; els.agentDialog.showModal(); setTimeout(() => els.agentName.focus(), 30); }
 function autoResize() { els.messageInput.style.height = 'auto'; els.messageInput.style.height = `${Math.min(els.messageInput.scrollHeight, 180)}px`; }
 function bindEvents() {
+  $('room-project-tools')?.addEventListener('click', () => openRoomWorkspace());
+  $('open-room-workspace')?.addEventListener('click', () => openRoomWorkspace(state.activeConversation));
+  $('room-visibility')?.addEventListener('change', (event) => {
+    els.newConversation.textContent = event.target.value === 'invited' ? '＋ 新建受邀房间' : '＋ 新建共享对话';
+  });
+  setInterval(refreshRoomReminderBadge, 15000);
   els.loginForm.addEventListener('submit', login); els.logout.addEventListener('click', logout); els.messageForm.addEventListener('submit', sendMessage);
   els.newConversation.addEventListener('click', createConversation); els.newAgent.addEventListener('click', showAgentDialog);
   els.newProject.addEventListener('click', openProjectDialog); els.projectSettings.addEventListener('click', openProjectSettings);

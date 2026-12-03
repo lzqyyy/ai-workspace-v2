@@ -1,7 +1,7 @@
 # 数据库 ER 设计 V1.1.0
 
 - 数据库：PostgreSQL 16+
-- 迁移：`db/migrations/001_init.sql` 至 `011_capability_gap_versions.sql`
+- 迁移：`db/migrations/001_init.sql` 至 `013_member_doc_stats_grants.sql`
 - 唯一业务写入者：C++ Core
 - Worker 禁止连接 PostgreSQL
 
@@ -68,6 +68,10 @@ erDiagram
 - 回填 `conversations.project_id`。
 
 工程包 C 的 `007_conversation_project_required.sql` 在兼容 Conversation 写入已切换为始终提供 `project_id` 后，将 `conversations.project_id` 收紧为 `NOT NULL`。`008_run_initiated_by.sql` 新增并回填 `runs.initiated_by_user_id`；`009_conversation_events.sql` 新增 Conversation 级可回放事件表；`010_single_active_run.sql` 增加单 active Run 唯一索引；`011_capability_gap_versions.sql` 新增当前缺口草稿和不可变确认版本。Package B/C 已完成 Project-first Conversation 路由、Project membership 运行权限，以及基于 Project + Conversation 行锁的单 active Run 事务。迁移不得删除现有数据，也不得修改既有迁移。
+
+`012_room_workspace.sql` 增加会话可见性和邀请。邀请的 Project 成员外键在成员移除时级联删除。文档版本、变更提案和插件授权按会话关联，项目插件的启停状态按 Project 关联。
+
+`013_member_doc_stats_grants.sql` 增加成员级文档统计授权。授权同时关联会话和 Project 成员，成员被移出 Project 时级联删除，房间撤权时由 Core 删除。
 
 ## 4. 权限查询约束
 

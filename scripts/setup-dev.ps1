@@ -28,6 +28,7 @@ try {
         Write-Host 'Created .env from .env.example.'
     }
 
+    & (Join-Path $PSScriptRoot 'worker-token.ps1') -EnvFile $envFile -Generate
     Invoke-Compose @('config', '-q')
 
     if ($Build -or $Up) {

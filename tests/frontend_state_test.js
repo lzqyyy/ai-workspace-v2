@@ -481,5 +481,16 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   await context.__sidebarClose;
   assert.strictEqual(sidebarClasses.has('open'), false, 'selecting a conversation must close mobile sidebar');
 
+  vm.runInContext(`
+    renderProjectHeader = renderMembers = renderProjectAgents = renderCapabilityGaps =
+      renderAgents = renderConversations = applyPermissions = () => {};
+    api = async (path) => {
+      if (path.endsWith('/capability-gaps')) throw new Error('gap service unavailable');
+      return {items: path.endsWith('/conversations') ? [{id:'room-still-visible'}] : []};
+    };
+  `, context);
+  await context.refreshProjectData();
+  assert.strictEqual(vm.runInContext('state.conversations[0].id', context), 'room-still-visible');
+
   console.log(JSON.stringify({status:'PASS', role_permissions:true, target_agent_payload:true, project_conversation_route:true, store_reducer:true, retry_dedupe:true, retry_target_agent:true, refresh_restore:true, shared_run_discovery:true, conversation_sse:true, conversation_event_real_agent:true, conversation_event_dedupe:true, run_gap_snapshot:true, conversation_gap_snapshot:true, background_run_isolation:true, background_polling:true, message_pagination:true, incremental_polling:true, idle_poll_no_rerender:true, unchanged_snapshot_no_rerender:true, retry_snapshot_fallback:true, out_of_order_history:true, sse_reconnect:true, sse_dedupe:true, mobile_sidebar_close:true,audit_owner_ui:true,archive_owner_ui:true,archived_readonly_ui:true}));
 })().catch((error) => { console.error(error); process.exitCode = 1; });

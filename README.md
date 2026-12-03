@@ -14,6 +14,8 @@ Browser -> C++ HTTP/SSE :8080 -> PostgreSQL :5432
 - Project 创建/列表/详情、owner-only 软归档与脱敏审计读取；owner/editor/viewer 角色与成员管理。
 - Agent 所有权和 Project Agent 映射；只有 Agent owner 能加入自己的 Agent。
 - Project-first 共享 Conversation、共享 Message 历史、必填 `target_agent_id`；消息历史默认 100/最大 200 游标分页。
+- 新房间支持 Project 共享或仅受邀成员访问，邀请限当前 Project 成员。已有房间沿用 Project 共享。
+- 房间协作包括共享文档、版本恢复和变更审阅。Project 可安装和启停插件。房间管理者为指定成员授权文档统计，待审提醒则单独授权给房间后台任务。
 - 同一 Conversation 单 active Run；Project + Conversation 行锁与 partial unique index 双重保证，发送/retry 冲突返回 409。
 - Project member Run/SSE 权限；owner/editor 操作自己的 Run，owner 可操作任意 Run，viewer 只读。
 - 原生 HTML/CSS/JavaScript Project-first 工作台、目标 Agent 选择、Conversation `run.available` 实时发现、共享 Run SSE 与断线回放。
@@ -107,7 +109,7 @@ Core 通过 `DB_POOL_SIZE`（默认 `8`）、`DB_ACQUIRE_TIMEOUT_MS`（默认 `5
 
 ## 当前限制
 
-- 未实现 Task/Handoff、文件、共享记忆、插件、诊断、匹配、Agreement、Trial 或多 Run 并行。
+- 未实现 Task/Handoff、通用文件管理、共享记忆、第三方插件加载、诊断、匹配、Agreement、Trial 或多 Run 并行。
 - Project 归档为单向软关闭，归档后历史只读；本版没有取消归档。
 - Conversation SSE 与 Run SSE 均由 C++ 查询 PostgreSQL 事件表推动；当前不引入数据库 LISTEN/NOTIFY 或外部消息总线。
 - 生产部署仍需 HTTPS 反向代理、账号管理、Worker 扩容与备份策略。

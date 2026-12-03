@@ -153,6 +153,51 @@ class CDP {
     assert.ok(ownerResult.agents.includes(ownerAgent.name)&&ownerResult.agents.includes(editorAgent.name),JSON.stringify(ownerResult));
     assert.ok(editorResult.agents.includes(ownerAgent.name)&&editorResult.agents.includes(editorAgent.name),JSON.stringify(editorResult));
 
+    const dialogReady = "document.getElementById('room-workspace-dialog').open && document.getElementById('room-workspace-content').getAttribute('aria-busy') === 'false' && !document.getElementById('room-workspace-content').inert";
+    const closeRoomDialog = "document.getElementById('room-workspace-dialog').close(); true";
+    async function clickRoomAction(page, label) {
+      const button = `Array.from(document.querySelectorAll('#room-workspace-content button')).find((node)=>node.textContent===${JSON.stringify(label)})`;
+      await page.waitFor(`${dialogReady} && Boolean(${button})`, 10000, label);
+      await page.evaluate(`${button}.click(); true`);
+    }
+    await ownerPage.evaluate(`document.getElementById('room-visibility').value='invited'; document.getElementById('new-conversation').click(); true`);
+    await ownerPage.waitFor("document.getElementById('conversation-title').textContent.startsWith('受邀房间')", 15000, 'private room created');
+    await ownerPage.evaluate("document.getElementById('open-room-workspace').click(); true");
+    await clickRoomAction(ownerPage, '发送邀请');
+    await ownerPage.waitFor(`${dialogReady} && document.getElementById('room-workspace-content').textContent.includes('待接受')`, 10000, 'room invitation sent');
+    await editorPage.evaluate("document.getElementById('room-project-tools').click(); true");
+    await clickRoomAction(editorPage, '接受邀请');
+    const privateRoomButton = "Array.from(document.querySelectorAll('#conversation-list button')).find((node)=>node.textContent.startsWith('受邀房间'))";
+    await editorPage.waitFor(`${dialogReady} && Boolean(${privateRoomButton})`, 10000, 'invited room appears');
+    await editorPage.evaluate(closeRoomDialog);
+    await editorPage.evaluate(`${privateRoomButton}.click(); document.getElementById('open-room-workspace').click(); true`);
+    const documentBox = "document.querySelector('#room-workspace-content textarea')";
+    await editorPage.waitFor(`${dialogReady} && Boolean(${documentBox})`, 10000, 'room document');
+    await editorPage.evaluate(`${documentBox}.value='Workspace browser review'; true`);
+    await clickRoomAction(editorPage, '提交变更审阅');
+    await editorPage.waitFor(`${dialogReady} && document.getElementById('room-workspace-content').textContent.includes('待审阅')`, 10000, 'proposal submitted');
+    await ownerPage.evaluate(closeRoomDialog);
+    await ownerPage.evaluate("document.getElementById('open-room-workspace').click(); true");
+    await clickRoomAction(ownerPage, '接受');
+    await ownerPage.waitFor(`${dialogReady} && ${documentBox}?.value === 'Workspace browser review'`, 10000, 'proposal accepted');
+    await ownerPage.evaluate(closeRoomDialog);
+    await editorPage.evaluate(closeRoomDialog);
+
+    const statsPath = `/api/v1/projects/${project.id}/room-plugins/doc-stats`;
+    await api(ownerPage, 'POST', statsPath, {action:'install'});
+    await api(ownerPage, 'POST', statsPath, {action:'enable'});
+    await ownerPage.evaluate("document.getElementById('open-room-workspace').click(); true");
+    await ownerPage.waitFor(`${dialogReady} && Boolean(document.querySelector('[aria-label="文档统计授权对象"]'))`, 10000, 'member grant picker');
+    await ownerPage.evaluate(`document.querySelector('[aria-label="文档统计授权对象"]').value='${editorUser.id}'; true`);
+    await clickRoomAction(ownerPage, '授权成员');
+    await ownerPage.waitFor(`${dialogReady} && document.getElementById('room-workspace-content').textContent.includes('撤销文档统计授权')`, 10000, 'editor granted');
+    assert.strictEqual(await ownerPage.evaluate("document.getElementById('room-workspace-content').textContent.includes('统计已保存的文档')"), false);
+    await editorPage.evaluate("document.getElementById('open-room-workspace').click(); true");
+    await clickRoomAction(editorPage, '统计已保存的文档');
+    await editorPage.waitFor("document.getElementById('room-workspace-content').textContent.includes('24 字符 · 1 行')", 10000, 'editor invoked document statistics');
+    await ownerPage.evaluate(closeRoomDialog);
+    await editorPage.evaluate(closeRoomDialog);
+
     await api(ownerPage,'PATCH',`/api/v1/projects/${project.id}/members/${editorUser.id}`,{role:'viewer'});
     await editorPage.evaluate('location.reload(); true');
     await editorPage.waitFor("document.readyState === 'complete'",20000,'viewer reload');

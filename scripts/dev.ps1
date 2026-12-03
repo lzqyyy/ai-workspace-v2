@@ -39,6 +39,7 @@ if (!(Test-Port 55432)) { throw 'PostgreSQL did not start on port 55432.' }
 $exists = & (Join-Path $bin 'psql.exe') -h 127.0.0.1 -p 55432 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='workspace'"
 if ($exists -ne '1') { & (Join-Path $bin 'createdb.exe') -h 127.0.0.1 -p 55432 -U postgres workspace }
 $env:DATABASE_URL = 'host=127.0.0.1 port=55432 dbname=workspace user=postgres'
+& (Join-Path $PSScriptRoot 'worker-token.ps1') -EnvFile (Join-Path $root '.env') -Generate
 $env:HTTP_HOST = '127.0.0.1'; $env:HTTP_PORT = '8080'; $env:GRPC_HOST = '127.0.0.1'; $env:GRPC_PORT = '50051'
 $env:FRONTEND_DIR = Join-Path $root 'frontend'; $env:MIGRATIONS_DIR = Join-Path $root 'db\migrations'
 $env:APP_ORIGIN = 'http://localhost:8080,http://127.0.0.1:8080'; $env:COOKIE_SECURE = 'false'

@@ -37,6 +37,7 @@ add_executable(workspace_server
     server/src/main.cpp
     server/src/database.cpp
     server/src/core.cpp
+    server/src/room_workspace.cpp
     server/src/app.cpp
     server/src/grpc_server.cpp
     ${PROTO_OUT}/workspace.pb.cc

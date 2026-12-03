@@ -103,7 +103,6 @@ private:
 
 struct StreamState {
     std::shared_ptr<ResponseStream> stream;
-    std::function<void()> pump;
     trantor::TimerId timer{0};
     long long cursor{0};
     std::chrono::steady_clock::time_point last_heartbeat{std::chrono::steady_clock::now()};
@@ -333,6 +332,36 @@ void Api::registerRoutes()
         }
     }, {Get, Post});
 
+    app.registerHandler("/api/v1/projects/{1}/room-invitations",
+        [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
+            run_json(req, cb, true, [this, id](const AuthSession& s, const std::string& rid) {
+                return service_.listRoomInvitations(s.user_id, id, rid);
+            });
+        }, {Get});
+    app.registerHandler("/api/v1/projects/{1}/room-plugins",
+        [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
+            run_json(req, cb, true, [this, id](const AuthSession& s, const std::string& rid) {
+                return service_.listRoomPlugins(s.user_id, id, rid);
+            });
+        }, {Get});
+    app.registerHandler("/api/v1/projects/{1}/room-plugins/{2}",
+        [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb,
+               const std::string& id, const std::string& plugin) {
+            run_json(req, cb, true, [this, req, id, plugin](const AuthSession& s, const std::string& rid) {
+                enforce_origin(req);
+                return service_.updateRoomPlugin(s.user_id, id, plugin, parse_body(req), rid);
+            });
+        }, {Post});
+    app.registerHandler("/api/v1/conversations/{1}/workspace",
+        [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
+            run_json(req, cb, true, [this, req, id](const AuthSession& s, const std::string& rid) {
+                if (req->method() == Get)
+                    return service_.getRoomWorkspace(s.user_id, id, rid, req->getParameter("reminders") == "1");
+                enforce_origin(req);
+                return service_.updateRoomWorkspace(s.user_id, id, parse_body(req), rid);
+            });
+        }, {Get, Post});
+
     app.registerHandler("/api/v1/conversations/{1}/messages", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& conversationId) {
         const std::string conversation_id = conversationId;
         if (req->method() == Get) {
@@ -379,7 +408,7 @@ void Api::registerRoutes()
             auto state = std::make_shared<StreamState>();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
-                [this, state, user_id, conversation_id, checked](ResponseStreamPtr stream) {
+                [this, state, user_id, conversation_id, checked, token = session.token](ResponseStreamPtr stream) {
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
                     state->stream->send("retry: 2000\n\n");
                     auto close = [state]() {
@@ -388,9 +417,10 @@ void Api::registerRoutes()
                         if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
                         state->stream->close();
                     };
-                    state->pump = [this, state, user_id, conversation_id, checked, close]() {
+                    auto pump = [this, state, user_id, conversation_id, checked, close, token]() {
                         if (state->closed) return;
                         try {
+                            (void)service_.authenticate(token, false);
                             auto result = service_.listConversationEvents(
                                 user_id, conversation_id, state->cursor, checked);
                             for (const auto& event : result["items"]) {
@@ -407,8 +437,8 @@ void Api::registerRoutes()
                             }
                         } catch (...) { close(); }
                     };
-                    state->timer = drogon::app().getLoop()->runEvery(0.5, [state]() { if (state->pump) state->pump(); });
-                    state->pump();
+                    state->timer = drogon::app().getLoop()->runEvery(0.5, [pump]() { pump(); });
+                    pump();
                 }, true);
             response->setStatusCode(k200OK);
             response->setContentTypeString("text/event-stream; charset=utf-8");
@@ -463,7 +493,7 @@ void Api::registerRunRoutes()
             auto state = std::make_shared<StreamState>();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
-                [this, state, user_id, run_id, checked](ResponseStreamPtr stream) {
+                [this, state, user_id, run_id, checked, token = session.token](ResponseStreamPtr stream) {
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
                     state->stream->send("retry: 2000\n\n");
                     auto close = [state]() {
@@ -472,9 +502,10 @@ void Api::registerRunRoutes()
                         if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
                         state->stream->close();
                     };
-                    state->pump = [this, state, user_id, run_id, checked, close]() {
+                    auto pump = [this, state, user_id, run_id, checked, close, token]() {
                         if (state->closed) return;
                         try {
+                            (void)service_.authenticate(token, false);
                             auto result = service_.listRunEvents(user_id, run_id, state->cursor, checked);
                             bool terminal = false;
                             for (const auto& event : result["items"]) {
@@ -493,8 +524,8 @@ void Api::registerRunRoutes()
                             }
                         } catch (...) { close(); }
                     };
-                    state->timer = drogon::app().getLoop()->runEvery(0.5, [state]() { if (state->pump) state->pump(); });
-                    state->pump();
+                    state->timer = drogon::app().getLoop()->runEvery(0.5, [pump]() { pump(); });
+                    pump();
                 }, true);
             response->setStatusCode(k200OK);
             response->setContentTypeString("text/event-stream; charset=utf-8");
@@ -522,6 +553,12 @@ void runHttpServer(CoreService& service, const Config& config)
     });
     Api api(service, config);
     api.registerRoutes();
+    app.registerBeginningAdvice([&service, age = config.review_reminder_age_seconds]() {
+        drogon::app().getLoop()->runEvery(5.0, [&service, age]() {
+            try { service.createReviewReminders(age); }
+            catch (const std::exception& error) { LOG_WARN << "Review reminder check failed: " << error.what(); }
+        });
+    });
     LOG_INFO << "HTTP/SSE listening on " << config.http_host << ':' << config.http_port;
     app.run();
 }

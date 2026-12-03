@@ -33,10 +33,12 @@ struct Config {
     int http_port{8080};
     std::string grpc_host{"0.0.0.0"};
     int grpc_port{50051};
+    std::string grpc_worker_token;
     std::string frontend_dir{"frontend"};
     std::string migrations_dir{"db/migrations"};
     std::string app_origin{"http://localhost:8080,http://127.0.0.1:8080"};
     int session_ttl_seconds{604800};
+    int review_reminder_age_seconds{300};
     bool cookie_secure{false};
 
     static Config load()
@@ -56,10 +58,15 @@ struct Config {
         if (auto v = env("HTTP_PORT")) c.http_port = std::stoi(*v);
         if (auto v = env("GRPC_HOST")) c.grpc_host = *v;
         if (auto v = env("GRPC_PORT")) c.grpc_port = std::stoi(*v);
+        if (auto v = env("GRPC_WORKER_TOKEN")) c.grpc_worker_token = *v;
+        if (c.grpc_worker_token.size() != 64 || !std::all_of(c.grpc_worker_token.begin(), c.grpc_worker_token.end(),
+                [](unsigned char ch) { return std::isxdigit(ch) != 0; }))
+            throw std::runtime_error("GRPC_WORKER_TOKEN must contain 64 hexadecimal characters");
         if (auto v = env("FRONTEND_DIR")) c.frontend_dir = *v;
         if (auto v = env("MIGRATIONS_DIR")) c.migrations_dir = *v;
         if (auto v = env("APP_ORIGIN")) c.app_origin = *v;
         if (auto v = env("SESSION_TTL_SECONDS")) c.session_ttl_seconds = std::stoi(*v);
+        if (auto v = env("REVIEW_REMINDER_AGE_SECONDS")) c.review_reminder_age_seconds = std::max(0, std::stoi(*v));
         if (auto v = env("COOKIE_SECURE")) {
             std::transform(v->begin(), v->end(), v->begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             c.cookie_secure = (*v == "1" || *v == "true" || *v == "yes");

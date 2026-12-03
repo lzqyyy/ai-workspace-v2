@@ -2,6 +2,7 @@
 #include "workspace.grpc.pb.h"
 #include <grpcpp/grpcpp.h>
 #include <drogon/drogon.h>
+#include <iterator>
 namespace ws {
 namespace {
 using aiworkspace::v1::JobStatus;
@@ -41,10 +42,33 @@ std::string job_status_name(JobStatus status) {
     default: return "queued";
     }
 }
-class JobServiceImpl final : public aiworkspace::v1::JobService::Service {
+template <typename Service>
+class WorkerService : public Service {
 public:
-    explicit JobServiceImpl(CoreService& service) : service_(service) {}
-    grpc::Status ClaimNextJob(grpc::ServerContext*, const aiworkspace::v1::ClaimNextJobRequest* request, aiworkspace::v1::ClaimNextJobResponse* response) override {
+    WorkerService(CoreService& service, const std::string& token) : service_(service), token_(token) {}
+
+protected:
+    bool authenticated(const grpc::ServerContext& context) const
+    {
+        const auto& metadata = context.client_metadata();
+        const auto [first, last] = metadata.equal_range("x-worker-token");
+        if (first == last || std::next(first) != last) return false;
+        const auto& supplied = first->second;
+        return supplied.size() == token_.size() &&
+               CRYPTO_memcmp(supplied.data(), token_.data(), token_.size()) == 0;
+    }
+
+    CoreService& service_;
+
+private:
+    const std::string& token_;
+};
+
+class JobServiceImpl final : public WorkerService<aiworkspace::v1::JobService::Service> {
+public:
+    using WorkerService::WorkerService;
+    grpc::Status ClaimNextJob(grpc::ServerContext* context, const aiworkspace::v1::ClaimNextJobRequest* request, aiworkspace::v1::ClaimNextJobResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             auto result = service_.claimNextJob(request->worker_id(), rid(request->meta()));
             response->set_job_available(result.value("has_job", false));
@@ -61,7 +85,9 @@ public:
             return grpc::Status::OK;
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
-    }    grpc::Status Heartbeat(grpc::ServerContext*, const aiworkspace::v1::HeartbeatRequest* request, aiworkspace::v1::HeartbeatResponse* response) override {
+    }
+    grpc::Status Heartbeat(grpc::ServerContext* context, const aiworkspace::v1::HeartbeatRequest* request, aiworkspace::v1::HeartbeatResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             auto result = service_.heartbeat(request->job_id(), request->run_id(), request->lease_token(), request->lease_seconds(), rid(request->meta()));
             response->set_lease_valid(result.value("lease_valid", false));
@@ -72,7 +98,8 @@ public:
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
     }
-    grpc::Status UpdateJobStatus(grpc::ServerContext*, const aiworkspace::v1::UpdateJobStatusRequest* request, aiworkspace::v1::UpdateJobStatusResponse* response) override {
+    grpc::Status UpdateJobStatus(grpc::ServerContext* context, const aiworkspace::v1::UpdateJobStatusRequest* request, aiworkspace::v1::UpdateJobStatusResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             auto result = service_.updateJobStatus(request->job_id(), request->run_id(), request->lease_token(),
                 job_status_name(request->status()), request->error_code(), request->error_message(),
@@ -85,14 +112,13 @@ public:
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
     }
-private:
-    CoreService& service_;
 };
 
-class ContextServiceImpl final : public aiworkspace::v1::ContextService::Service {
+class ContextServiceImpl final : public WorkerService<aiworkspace::v1::ContextService::Service> {
 public:
-    explicit ContextServiceImpl(CoreService& service) : service_(service) {}
-    grpc::Status GetExecutionContext(grpc::ServerContext*, const aiworkspace::v1::GetExecutionContextRequest* request, aiworkspace::v1::GetExecutionContextResponse* response) override {
+    using WorkerService::WorkerService;
+    grpc::Status GetExecutionContext(grpc::ServerContext* context, const aiworkspace::v1::GetExecutionContextRequest* request, aiworkspace::v1::GetExecutionContextResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             auto result = service_.getExecutionContext(request->job_id(), request->run_id(), request->lease_token(), rid(request->meta()));
             response->set_run_id(result.value("run_id", "")); response->set_job_id(result.value("job_id", ""));
@@ -113,12 +139,12 @@ public:
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
     }
-private:
-    CoreService& service_;
-};class RunEventServiceImpl final : public aiworkspace::v1::RunEventService::Service {
+};
+class RunEventServiceImpl final : public WorkerService<aiworkspace::v1::RunEventService::Service> {
 public:
-    explicit RunEventServiceImpl(CoreService& service) : service_(service) {}
-    grpc::Status AppendEvent(grpc::ServerContext*, const aiworkspace::v1::AppendEventRequest* request, aiworkspace::v1::AppendEventResponse* response) override {
+    using WorkerService::WorkerService;
+    grpc::Status AppendEvent(grpc::ServerContext* context, const aiworkspace::v1::AppendEventRequest* request, aiworkspace::v1::AppendEventResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             auto result = service_.appendEvent(request->job_id(), request->run_id(), request->lease_token(),
                 request->event_seq(), request->event_type(), request->payload_json(), rid(request->meta()));
@@ -130,14 +156,13 @@ public:
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
     }
-private:
-    CoreService& service_;
 };
 
-class PermissionServiceImpl final : public aiworkspace::v1::PermissionService::Service {
+class PermissionServiceImpl final : public WorkerService<aiworkspace::v1::PermissionService::Service> {
 public:
-    explicit PermissionServiceImpl(CoreService& service) : service_(service) {}
-    grpc::Status CheckPermission(grpc::ServerContext*, const aiworkspace::v1::CheckPermissionRequest* request, aiworkspace::v1::CheckPermissionResponse* response) override {
+    using WorkerService::WorkerService;
+    grpc::Status CheckPermission(grpc::ServerContext* context, const aiworkspace::v1::CheckPermissionRequest* request, aiworkspace::v1::CheckPermissionResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
             std::string type;
             switch (request->resource_type()) {
@@ -152,18 +177,16 @@ public:
         } catch (const ServiceError& e) { return to_status(e); }
         catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
     }
-private:
-    CoreService& service_;
 };
 
 } // namespace
 
 void runGrpcServer(CoreService& service, const Config& config, std::function<void(std::shared_ptr<grpc::Server>)> on_started)
 {
-    JobServiceImpl job(service);
-    ContextServiceImpl context(service);
-    RunEventServiceImpl events(service);
-    PermissionServiceImpl permission(service);
+    JobServiceImpl job(service, config.grpc_worker_token);
+    ContextServiceImpl context(service, config.grpc_worker_token);
+    RunEventServiceImpl events(service, config.grpc_worker_token);
+    PermissionServiceImpl permission(service, config.grpc_worker_token);
     std::string address = config.grpc_host + ":" + std::to_string(config.grpc_port);
     grpc::ServerBuilder builder;
     builder.AddListeningPort(address, grpc::InsecureServerCredentials());

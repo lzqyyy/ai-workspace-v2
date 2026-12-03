@@ -6,7 +6,7 @@
 
 ## 决策
 
-- OpenAPI 当前版本为 `1.5.0`；Protobuf 源契约当前版本为 `1.3.0`；Run SSE envelope 与错误码当前版本为 `1.0.0`，Conversation 事件契约单独为 `1.0`。H05 新增 Project 能力缺口子资源，属于向后兼容的次版本增量。兼容性以主版本为准。
+- OpenAPI 当前版本为 `1.6.0`；Protobuf 源契约当前版本为 `1.3.0`；Run SSE envelope 与错误码当前版本为 `1.0.0`，Conversation 事件契约单独为 `1.0`。1.6 新增房间工作区，已有共享会话的访问规则兼容。兼容性以主版本为准。
 - Run 与 Job 共享业务状态集合：`queued -> running -> succeeded | failed | cancelled`。
 - 终态不可逆；所有终态写入必须幂等。
 - Run SSE 事件序号按 `run_id` 独立、Conversation 事件序号按 `conversation_id` 独立，均从 1 单调递增，并先持久化后发送。

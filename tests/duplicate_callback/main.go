@@ -10,6 +10,7 @@ import (
 	"time"
 
 	pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
+	"ai-workspace-v2/worker/rpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -27,7 +28,8 @@ func main() {
 	mode := flag.String("mode", "duplicate", "duplicate, reject, claim, or event-seq")
 	flag.Parse()
 
-	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		rpcauth.WithToken(os.Getenv("GRPC_WORKER_TOKEN")))
 	if err != nil {
 		panic(err)
 	}

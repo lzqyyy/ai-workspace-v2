@@ -3,6 +3,7 @@ param([switch]$Docker)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot 'worker-token.ps1') -EnvFile (Join-Path $root '.env')
 $composeArgs = @('compose')
 if ($env:COMPOSE_PROJECT_NAME) { $composeArgs += @('-p', $env:COMPOSE_PROJECT_NAME) }
 $composeArgs += @('--env-file', (Join-Path $root '.env'), '-f', (Join-Path $root 'deploy\docker-compose.yml'))
@@ -26,7 +27,7 @@ if ($Docker) {
         if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Linux callback helper in Docker' }
 
         & docker run --rm --network $network -v "${root}:/src" -w /src `
-            -e BASE_URL=http://core:8080 -e DUPLICATE_HELPER=/src/build/duplicate-callback-linux -e GRPC_ADDR=core:50051 `
+            -e BASE_URL=http://core:8080 -e DUPLICATE_HELPER=/src/build/duplicate-callback-linux -e GRPC_ADDR=core:50051 -e GRPC_WORKER_TOKEN `
             python:3.12-slim python tests/e2e.py
         if ($LASTEXITCODE -ne 0) { throw 'Docker E2E failed' }
 
@@ -34,6 +35,11 @@ if ($Docker) {
             -e BASE_URL=http://core:8080 `
             python:3.12-slim python tests/shared_conversation.py
         if ($LASTEXITCODE -ne 0) { throw 'Docker shared Conversation E2E failed' }
+
+        & docker run --rm --network $network -v "${root}:/src" -w /src `
+            -e BASE_URL=http://core:8080 -e WORKSPACE_TEST_REMINDERS `
+            python:3.12-slim python tests/room_extensions.py
+        if ($LASTEXITCODE -ne 0) { throw 'Docker room workspace E2E failed' }
 
         Invoke-Compose @('stop', 'worker')
         try {
@@ -111,7 +117,7 @@ COMMIT;
             Invoke-ProjectSql $seedSql
 
             & docker run --rm --network $network -v "${root}:/src" -v ai-workspace-v2-go-mod:/go/pkg/mod -w /src `
-                -e GOTOOLCHAIN=local -e GRPC_ADDR=core:50051 `
+                -e GOTOOLCHAIN=local -e GRPC_ADDR=core:50051 -e GRPC_WORKER_TOKEN `
                 -e PERMISSION_OWNER=00000000-0000-4000-8000-000000000101 `
                 -e PERMISSION_EDITOR=00000000-0000-4000-8000-000000000102 `
                 -e PERMISSION_AGENT=00000000-0000-4000-8000-000000000201 `
@@ -199,6 +205,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'E2E failed' }
     & $python @pythonArgs (Join-Path $root 'tests\shared_conversation.py')
     if ($LASTEXITCODE -ne 0) { throw 'Shared Conversation E2E failed' }
+    & $python @pythonArgs (Join-Path $root 'tests\room_extensions.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Room workspace E2E failed' }
 
     # Match the Docker path: keep fixture Runs queued while running cancellation and permission checks.
     $workerPidFile = Join-Path $root 'build\worker.pid'

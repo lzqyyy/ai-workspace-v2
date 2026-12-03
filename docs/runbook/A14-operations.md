@@ -15,6 +15,7 @@
 | `APP_ORIGIN` | Core | localhost + 127.0.0.1:8080 | 逗号分隔的精确允许源，用于 CSRF Origin 校验 |
 | `COOKIE_SECURE` | Core | false | 生产 HTTPS 必须 true |
 | `GRPC_ADDR` | Worker | 127.0.0.1:50051 | Core gRPC 地址 |
+| `GRPC_WORKER_TOKEN` | Core + Worker | 必填 | 同一 64 字符随机十六进制凭据，由部署注入 |
 | `WORKER_ID` | Worker | 主机名-PID | 租约审计标识 |
 | `MOCK_DELAY_MS` | Worker | 250 | Mock 片段间隔 |
 | `MODEL_TIMEOUT_MS` | Worker | 120000 | 单次模型超时 |

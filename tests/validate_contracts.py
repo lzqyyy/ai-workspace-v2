@@ -20,6 +20,11 @@ SINGLE_ACTIVE_MIGRATION = MIGRATIONS_DIR / "010_single_active_run.sql"
 CAPABILITY_GAP_MIGRATION = MIGRATIONS_DIR / "011_capability_gap_versions.sql"
 
 EXPECTED_PATHS = {
+    ("/api/v1/projects/{project_id}/room-invitations", "get"),
+    ("/api/v1/projects/{project_id}/room-plugins", "get"),
+    ("/api/v1/projects/{project_id}/room-plugins/{plugin_id}", "post"),
+    ("/api/v1/conversations/{conversation_id}/workspace", "get"),
+    ("/api/v1/conversations/{conversation_id}/workspace", "post"),
     ("/api/v1/auth/login", "post"),
     ("/api/v1/me", "get"),
     ("/api/v1/agents", "get"),
@@ -70,9 +75,15 @@ EXPECTED_CONVERSATION_EVENTS = {"run.available"}
 
 
 def main() -> int:
-    api = yaml.safe_load(OPENAPI.read_text(encoding="utf-8"))
+    source = OPENAPI.read_text(encoding="utf-8")
+    api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.5.0"
+    assert api["info"]["version"] == "1.6.0"
+    for ref in set(re.findall(r"#/components/[\w/]+", source)):
+        target = api
+        for key in ref[2:].split("/"):
+            assert key in target, f"unresolved OpenAPI reference: {ref}"
+            target = target[key]
 
     operations = {
         (path, method)

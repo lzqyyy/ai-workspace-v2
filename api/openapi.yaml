@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -486,7 +486,7 @@ paths:
       tags: [Conversations]
       operationId: listProjectConversations
       summary: List all Conversations in a Project
-      description: Any Project member may read every Conversation in the Project.
+      description: Lists shared Conversations and invited Conversations the current member can access.
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
@@ -549,7 +549,7 @@ paths:
       tags: [Conversations]
       operationId: listConversations
       summary: List Conversations visible through Project membership (legacy URL)
-      description: Project members can read every Conversation in the Project. The legacy URL is retained.
+      description: Lists Conversations the current Project member can access. The legacy URL is retained.
       parameters:
         - $ref: '#/components/parameters/RequestId'
       responses:
@@ -814,6 +814,93 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/room-invitations:
+    get:
+      tags: [Conversations]
+      operationId: listRoomInvitations
+      parameters:
+        - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: ProjectRoomInvitations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectRoomInvitations' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/projects/{project_id}/room-plugins:
+    get:
+      tags: [Conversations]
+      operationId: listRoomPlugins
+      parameters:
+        - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: RoomPluginCatalog
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomPluginCatalog' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/projects/{project_id}/room-plugins/{plugin_id}:
+    post:
+      tags: [Conversations]
+      operationId: updateRoomPlugin
+      parameters:
+        - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: plugin_id, in: path, required: true, schema: { type: string, enum: [doc-stats, review-reminder] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomPluginAction' }
+      responses:
+        '200':
+          description: RoomActionResult
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomActionResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/conversations/{conversation_id}/workspace:
+    get:
+      tags: [Conversations]
+      operationId: getRoomWorkspace
+      parameters:
+        - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
+        - { name: conversation_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: reminders, in: query, description: Use 1 to return only reminders., schema: { type: integer, enum: [1] } }
+      responses:
+        '200':
+          description: RoomWorkspace
+          content:
+            application/json:
+              schema: { oneOf: [{ $ref: '#/components/schemas/RoomWorkspace' }, { $ref: '#/components/schemas/RoomReminders' }] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Conversations]
+      operationId: updateRoomWorkspace
+      parameters:
+        - { name: X-Request-ID, in: header, required: true, schema: { type: string } }
+        - { name: conversation_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoomWorkspaceAction' }
+      responses:
+        '200':
+          description: RoomActionResult
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomActionResult' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/health:
     get:
       tags: [Health]
@@ -864,6 +951,21 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ProjectAgentId:
+      name: agent_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
   schemas:
     ProjectRole:
       type: string
@@ -871,7 +973,7 @@ components:
       enum: [owner, editor, viewer]
     Project:
       type: object
-      description: Project members can read all Conversations in the Project. Owners may soft-close the Project through the explicit archive operation; archived Projects remain readable and reject writes.
+      description: Project members can read shared Conversations and invited rooms they can access. Owners may archive the Project; archived Projects remain readable and reject writes.
       required: [id, name, status, created_by_user_id, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
@@ -1019,6 +1121,7 @@ components:
       properties:
         agent_id: { type: string, format: uuid }
         title: { type: string, maxLength: 200 }
+        visibility: { type: string, enum: [project, invited], default: project }
     User:
       type: object
       required: [id, username, display_name]
@@ -1061,7 +1164,7 @@ components:
         model_provider_id: { type: string, format: uuid }
     Conversation:
       type: object
-      description: Project membership grants access to every Conversation in the Project. owner_id is the creator field; agent_id is the historical default Agent.
+      description: Project membership is required. Invited rooms also require ownership or an accepted room invitation.
       required: [id, project_id, owner_id, agent_id, title, status, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
@@ -1072,10 +1175,127 @@ components:
           format: uuid
           description: Historical default Agent. New message sends use target_agent_id.
         agent_name: { type: string }
+        visibility: { type: string, enum: [project, invited] }
         title: { type: string }
         status: { type: string, enum: [active, archived] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    RoomDocument:
+      type: object
+      required: [version, content]
+      properties:
+        version: { type: integer, minimum: 0 }
+        content: { type: string, maxLength: 32000 }
+    RoomReminders:
+      type: object
+      additionalProperties: false
+      required: [reminders]
+      properties:
+        reminders:
+          type: array
+          items:
+            type: object
+            required: [proposal_id, message]
+            properties:
+              proposal_id: { type: string, format: uuid }
+              message: { type: string }
+    RoomWorkspace:
+      type: object
+      required: [document, versions, proposals, reminders, invitations, can_manage, plugin_grants, document_stats_grantees, can_invoke_doc_stats]
+      properties:
+        document: { $ref: '#/components/schemas/RoomDocument' }
+        versions: { type: array, items: { $ref: '#/components/schemas/RoomDocument' } }
+        proposals:
+          type: array
+          items:
+            type: object
+            required: [id, base_version, content, status, author_id]
+            properties:
+              id: { type: string, format: uuid }
+              base_version: { type: integer, minimum: 0 }
+              content: { type: string }
+              status: { type: string, enum: [pending, accepted, rejected] }
+              author_id: { type: string, format: uuid }
+        reminders: { $ref: '#/components/schemas/RoomReminders/properties/reminders' }
+        invitations:
+          type: array
+          items:
+            type: object
+            required: [user_id, accepted]
+            properties:
+              user_id: { type: string, format: uuid }
+              accepted: { type: boolean }
+        can_manage: { type: boolean }
+        plugin_grants: { type: array, items: { type: string } }
+        document_stats_grantees:
+          type: array
+          description: Member grants visible to room managers.
+          items: { type: string, format: uuid }
+        can_invoke_doc_stats: { type: boolean }
+    RoomWorkspaceAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      description: |
+        invite and revoke_invitation take user_id. accept_invitation uses the authenticated user.
+        save_document and propose take base_version and content. restore_document takes base_version and version.
+        accept_proposal and reject_proposal take proposal_id. grant_plugin and revoke_plugin take plugin_id.
+        doc-stats grants also require user_id. review-reminder grants authorize the room's background task.
+        invoke_doc_stats uses the authenticated member and checks the grant, enabled plugin and room access.
+      properties:
+        action:
+          type: string
+          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_doc_stats]
+        user_id: { type: string, format: uuid }
+        base_version: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 1 }
+        content: { type: string, maxLength: 32000 }
+        proposal_id: { type: string, format: uuid }
+        plugin_id: { type: string, enum: [doc-stats, review-reminder] }
+    RoomActionResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean, const: true }
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        document_stats:
+          type: object
+          required: [characters, lines]
+          properties:
+            characters: { type: integer, minimum: 0 }
+            lines: { type: integer, minimum: 0 }
+    RoomPluginAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [install, enable, disable] }
+    RoomPluginCatalog:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, installed, enabled]
+            properties:
+              id: { type: string, enum: [doc-stats, review-reminder] }
+              installed: { type: boolean }
+              enabled: { type: boolean }
+    ProjectRoomInvitations:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [conversation_id, title]
+            properties:
+              conversation_id: { type: string, format: uuid }
+              title: { type: string }
     Message:
       type: object
       required: [id, conversation_id, seq, sender_type, role, content, status, created_at]
@@ -1160,7 +1380,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
-      description: Authenticated user is not a Project member or lacks the required Project role
+      description: Authenticated user lacks the required Project membership, room access or role
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

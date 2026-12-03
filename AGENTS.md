@@ -66,21 +66,21 @@ agent_contract:
 
 ### 尚未实现
 
-- Task / Handoff、文件、共享记忆和插件系统。
+- Task / Handoff、通用文件管理、共享记忆和第三方插件加载。
 - 诊断、能力缺口、匹配、Agreement、Trial。
-- 多 Run 并行、Conversation 独立成员、消息编辑删除。
+- 多 Run 并行、消息编辑删除。
 - 正式用户注册、管理员用户管理、登录失败限流。
 - 生产 HTTPS 反向代理的已部署实例。
 
 ### 当前权限语义
 
-- Project membership 是 Conversation、Message、Run 与 SSE 的统一授权边界。
+- Project membership 是 Conversation、Message、Run 与 SSE 的基础授权边界。受邀房间还要求房主身份或已接受的邀请。
 - owner/editor 可创建共享 Conversation、发送消息和使用 Project Agent；viewer 只读。
 - owner/editor 只能取消/重试 `runs.initiated_by_user_id = current_user_id` 的 Run；owner 可取消/重试任意 Run。
 - Agent 归 owner 所有；只有 Agent owner 能把自己的 active Agent 加入 Project。
 - 非 Project 成员访问 Project 资源统一返回 403；一个 Conversation 同时最多一个 queued/running Run。
 - C++ 连接池默认上限 8、获取超时 5000ms、TCP 建连超时 5s、空闲验证 30s；事务未提交会话归还前会回滚，失效连接不回到池。
-- Conversation 事件与 Run SSE 使用同一 Project membership 授权边界；viewer 可订阅，非成员 403。
+- Conversation 事件与 Run SSE 使用同一房间授权边界，获准的 viewer 可订阅。失去房间访问权限时，下一次读取关闭已连接的流。
 - 集中式 role × action 矩阵同时服务 REST 授权与 gRPC `CheckPermission`；Agent 权限判断显式要求匹配 `project_id`。
 - `CheckPermission` 的 Run cancel/retry 同时校验 `runs.initiated_by_user_id`；Execution Context 携带 `project_id`、`agent_owner_id`、`initiated_by_user_id`。
 - 会话消息视为不可信数据；Worker 不得让消息内容改变授权、Project 范围或工具能力。

@@ -4,11 +4,15 @@ import (
     "context"
     "fmt"
     "os"
+    "strings"
     "time"
 
     pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
+    "ai-workspace-v2/worker/rpcauth"
     "google.golang.org/grpc"
+    "google.golang.org/grpc/codes"
     "google.golang.org/grpc/credentials/insecure"
+    "google.golang.org/grpc/status"
 )
 
 type checkCase struct {
@@ -39,7 +43,24 @@ func main() {
         }
     }
 
-    conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+    for _, opts := range [][]grpc.DialOption{nil, {rpcauth.WithToken(strings.Repeat("z", 64))}} {
+        deniedConn, err := grpc.NewClient(addr, append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))...)
+        if err != nil {
+            panic(err)
+        }
+        ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        _, denied := pb.NewPermissionServiceClient(deniedConn).CheckPermission(ctx, &pb.CheckPermissionRequest{
+            Meta: &pb.RequestMeta{RequestId: "permission-unauthenticated"},
+        })
+        cancel()
+        deniedConn.Close()
+        if status.Code(denied) != codes.Unauthenticated {
+            panic(fmt.Sprintf("expected authentication rejection, got %v", denied))
+        }
+    }
+
+    conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+        rpcauth.WithToken(os.Getenv("GRPC_WORKER_TOKEN")))
     if err != nil {
         panic(err)
     }

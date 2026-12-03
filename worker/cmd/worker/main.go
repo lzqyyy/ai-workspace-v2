@@ -15,6 +15,7 @@ import (
 	"time"
 
 	pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
+	"ai-workspace-v2/worker/rpcauth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -78,7 +79,12 @@ func main() {
 	if cfg.grpcAddr == "" {
 		cfg.grpcAddr = "127.0.0.1:50051"
 	}
-	conn, err := grpc.NewClient(cfg.grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(4<<20)))
+	token := os.Getenv("GRPC_WORKER_TOKEN")
+	if len(token) != 64 {
+		log.Fatal("GRPC_WORKER_TOKEN must contain 64 hexadecimal characters")
+	}
+	conn, err := grpc.NewClient(cfg.grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		rpcauth.WithToken(token), grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(4<<20)))
 	if err != nil {
 		log.Fatalf("event=worker.start error=%q", err)
 	}
@@ -133,6 +139,9 @@ func (w *worker) execute(parent context.Context, job *pb.JobLease) error {
 	execution, err := w.ctxsvc.GetExecutionContext(callCtx, &pb.GetExecutionContextRequest{Meta: meta(), JobId: job.JobId, RunId: job.RunId, LeaseToken: job.LeaseToken})
 	callCancel()
 	if err != nil {
+		if status.Code(err) == codes.FailedPrecondition && strings.Contains(err.Error(), "RUN_CANCELLED") {
+			return w.finish(job, "cancelled", "RUN_CANCELLED", "", "")
+		}
 		return err
 	}
 	if err := validateExecutionContext(execution); err != nil {

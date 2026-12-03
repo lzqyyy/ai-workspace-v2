@@ -9,7 +9,8 @@
 - 浏览器认证使用同源 HttpOnly、SameSite=Lax 的随机会话 Cookie。
 - 仅保存会话令牌的 SHA-256 摘要；密码使用 PBKDF2-HMAC-SHA256、独立盐和 120000 次迭代。
 - 所有资源查询以服务端当前用户 ID 作为查询条件；未命中与无权限对外使用最小信息。
-- Worker 不带用户会话，只能凭短期 Job 租约访问 C++ gRPC。
+- 两条 SSE 每次读取前复验原登录会话和资源权限。复验只读，不刷新会话的最后活动时间。
+- Worker 使用部署注入的独立 `GRPC_WORKER_TOKEN` 认证 C++ gRPC 调用，使用短期 Job 租约访问具体任务。Core 缺少有效配置时启动失败。该凭据仅用于隔离网络内的 Core、Worker 和指定测试客户端。
 - 模型密钥只从 Worker 环境变量读取；数据库只保存 `secret_ref` 名称，不保存密钥值。
 - 普通日志和审计仅记录资源 ID、request_id、错误码和结果，不记录消息正文、Authorization 或密钥。
 

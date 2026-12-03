@@ -133,12 +133,12 @@ queued -> running -> succeeded
 
 ## 5. 安全与可靠性
 
-- Run 所属 Conversation 的 Project 成员可订阅 Run SSE；viewer 只读。非成员或无角色权限返回 `403 FORBIDDEN`，不返回事件。
+- Run 所属 Conversation 的 Project 成员可以订阅共享房间。受邀房间还要求房主身份或已接受的邀请。viewer 只读，授权失败返回 `403 FORBIDDEN`。
 - Run SSE 的 `Last-Event-ID` 缺失时从 `after` 或 0 开始。
 - 服务端每 15 秒发送注释心跳，反向代理不得缓冲 SSE。
 - Run SSE 单次增量查询最多返回 200 条事件，客户端按 `Last-Event-ID`/`after` 继续读取。
 - 事件先落库后推送；不从 Worker 直达浏览器。
-- 所有 Project 成员读取同一 Run 的事件序列；Run SSE URL、envelope 和状态机不变。
+- 所有获准访问该房间的成员读取同一 Run 的事件序列。Run SSE URL、envelope 和状态机沿用现有格式。
 - payload 不记录 API Key、Authorization 头或完整敏感提示词到普通日志。
 
 ## 6. Conversation 事件流 V1.0
@@ -177,7 +177,8 @@ Payload 必填字段：
 
 ### 6.3 授权与边界
 
-- Conversation 所属 Project 的 owner/editor/viewer 均可订阅；viewer 只读。
-- 非 Project 成员返回 `403 FORBIDDEN`，不建立事件流。
+- Conversation 所属 Project 的 owner/editor/viewer 按房间可见性订阅。受邀房间只允许房主及已接受邀请的成员，viewer 只读。
+- 两条流在每次读取前重新检查授权。撤销邀请或移出 Project 后，下一次检查关闭已有流。直接连接授权失败返回 `403 FORBIDDEN`。
+- 两条流在每次读取前复验原登录会话。注销、过期、吊销或账号停用会关闭已建立的流。使用失效会话重新连接返回 `401 AUTH_REQUIRED`。
 - Conversation 事件由 C++ Core 唯一写入；Worker 不直接写 PostgreSQL。
 - 本事件流不改变单 active Run、Run 状态机、Run SSE envelope、端口或 C++/Go/PostgreSQL 架构边界。

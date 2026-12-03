@@ -21,6 +21,8 @@ flowchart LR
 
 生产环境必须在 443 终止 TLS 并反向代理至 C++ 8080。`50051`、`5432` 只存在于容器内部网络。
 
+本地运行 `scripts/setup-dev.ps1` 生成 gRPC Worker 凭据。部署时通过 Secret 将同一个由 64 个随机十六进制字符组成的 `GRPC_WORKER_TOKEN` 注入 Core 和 Worker。升级或轮换时协调替换两端。当前内部 gRPC 使用凭据认证，传输依赖可信网络隔离。如部署含多个 Core 实例，先停止旧版 Core 对外服务，再启用私密房间。存在私密房间的数据库只允许具备新房间授权检查的 Core 对外服务。
+
 ## 2. Compose 拓扑
 
 - `postgres`：持久卷 `workspace_pgdata`，健康检查 `pg_isready`。

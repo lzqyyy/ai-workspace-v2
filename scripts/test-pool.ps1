@@ -5,6 +5,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path -Parent $PSScriptRoot
 if (!$Docker) { throw 'This check is Docker-first only. Use: ./scripts/test-pool.ps1 -Docker' }
 if (!(Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker CLI not found.' }
+& (Join-Path $PSScriptRoot 'worker-token.ps1') -EnvFile (Join-Path $root '.env')
 
 $composeArgs = @('compose')
 if ($env:COMPOSE_PROJECT_NAME) { $composeArgs += @('-p', $env:COMPOSE_PROJECT_NAME) }
@@ -61,14 +62,19 @@ try {
     $recovered = Assert-PoolState 'recovery stress'
     Write-Output (($recovered + @{status='PASS'; recovery='PASS'; pool_size=$poolSize}) | ConvertTo-Json -Compress)
 
+    $coreImage = (Invoke-Compose @('images', '-q', 'core') | Out-String).Trim()
+    if (!$coreImage) { throw 'Core image is missing' }
     $connectWatch = [Diagnostics.Stopwatch]::StartNew()
-    & docker run --rm --network $network `
+    $connectOutput = & docker run --rm --network $network `
         -e DATABASE_URL='host=203.0.113.1 port=5432 dbname=workspace user=workspace password=workspace' `
-        -e DB_CONNECT_TIMEOUT_SECONDS=1 -e HTTP_PORT=18080 -e GRPC_PORT=150051 `
-        ai-workspace-v2-core:latest *> $null
+        -e DB_CONNECT_TIMEOUT_SECONDS=1 -e HTTP_PORT=18080 -e GRPC_PORT=50051 -e GRPC_WORKER_TOKEN `
+        $coreImage 2>&1
     $connectExit = $LASTEXITCODE
     $connectWatch.Stop()
     if ($connectExit -eq 0) { throw 'unreachable database unexpectedly allowed Core startup' }
+    if (!($connectOutput | Select-String 'fatal startup error stage=database.connect' -Quiet)) {
+        throw 'Core stopped for a reason other than the expected database connection failure'
+    }
     if ($connectWatch.ElapsedMilliseconds -gt 8000) {
         throw "database connect timeout exceeded budget: $($connectWatch.ElapsedMilliseconds)ms"
     }

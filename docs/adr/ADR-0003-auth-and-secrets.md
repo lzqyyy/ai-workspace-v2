@@ -13,6 +13,8 @@
 - Worker 使用部署注入的独立 `GRPC_WORKER_TOKEN` 认证 C++ gRPC 调用，使用短期 Job 租约访问具体任务。Core 缺少有效配置时启动失败。该凭据仅用于隔离网络内的 Core、Worker 和指定测试客户端。
 - 模型密钥只从 Worker 环境变量读取；数据库只保存 `secret_ref` 名称，不保存密钥值。
 - 普通日志和审计仅记录资源 ID、request_id、错误码和结果，不记录消息正文、Authorization 或密钥。
+- 登录按 Core 直连 IP 每自然分钟 8 次，已认证 HTTP 写入按用户每自然分钟 240 次，计数由 Core 实例共享。Run 和 Conversation SSE 共用单 Core 200 个连接名额，拒绝时使用既有 `429 RATE_LIMITED`。
+- 迁移 015 为已有脱敏审计建立基线，并在每次追加时更新 PostgreSQL 链头。运维可用 `SELECT verify_audit_chain();` 检查记录、顺序和链头。项目审计查询沿用私密房间过滤。
 
 ## 影响
 

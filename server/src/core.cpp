@@ -2,6 +2,25 @@
 #include <set>
 
 namespace ws {
+void CoreService::checkRequestRate(const std::string& key, int limit)
+{
+    auto session = db_.session();
+    auto result = session.query(
+        "INSERT INTO request_rate_limits(scope_key,minute,hits) "
+        "VALUES ($1,floor(extract(epoch FROM statement_timestamp()) / 60)::bigint,1) "
+        "ON CONFLICT (scope_key,minute) DO UPDATE SET hits=request_rate_limits.hits+1 "
+        "WHERE request_rate_limits.hits < $2::integer RETURNING hits",
+        {key, std::to_string(limit)});
+    if (result.rows() == 0)
+        throw ServiceError(429, "RATE_LIMITED", "request rate exceeded", true);
+}
+
+void CoreService::pruneRequestRates()
+{
+    auto session = db_.session();
+    session.query("DELETE FROM request_rate_limits "
+                  "WHERE minute < floor(extract(epoch FROM statement_timestamp()) / 60)::bigint - 1");
+}
 namespace {
 
 Json message_json(PgResult& r, int row)

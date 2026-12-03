@@ -22,6 +22,8 @@ public:
     CoreService& operator=(const CoreService&) = delete;
 
     Json login(const std::string& username, const std::string& password, const std::string& request_id);
+    void checkRequestRate(const std::string& key, int limit);
+    void pruneRequestRates();
     void logout(const std::string& token, const std::string& user_id, const std::string& request_id);
     AuthSession authenticate(const std::string& token, bool touch = true);
     Json currentUser(const std::string& user_id);

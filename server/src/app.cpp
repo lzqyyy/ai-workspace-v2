@@ -2,6 +2,7 @@
 #include <drogon/drogon.h>
 #include <atomic>
 #include <limits>
+#include <semaphore>
 #include <memory>
 using namespace drogon;
 namespace ws {
@@ -60,6 +61,15 @@ public:
     void registerRoutes();
 private:
     AuthSession authenticate(const HttpRequestPtr& req) { return service_.authenticate(req->getCookie("workspace_session")); }
+    void limitWrite(const HttpRequestPtr& req, const AuthSession& session) {
+        if (req->method() != Get && req->method() != Head && req->method() != Options)
+            service_.checkRequestRate("write:" + session.user_id, 240);
+    }
+    std::shared_ptr<void> reserveStream() {
+        if (!stream_slots_->try_acquire())
+            throw ServiceError(429, "RATE_LIMITED", "event stream capacity reached", true);
+        return {nullptr, [slots = stream_slots_](void*) { slots->release(); }};
+    }
     void enforce_origin(const HttpRequestPtr& req) {
         const auto& origin = req->getHeader("origin");
         if (origin.empty()) return;
@@ -74,7 +84,10 @@ private:
         try {
             const std::string checked = required_request_id(req);
             std::optional<AuthSession> session;
-            if (authenticated) session = authenticate(req);
+            if (authenticated) {
+                session = authenticate(req);
+                limitWrite(req, *session);
+            }
             cb(json_response(operation(session.value_or(AuthSession{}), checked), status, checked));
         } catch (const ServiceError& e) { cb(error_response(e, rid)); }
         catch (...) { cb(internal_error(rid)); }
@@ -85,7 +98,10 @@ private:
         try {
             const std::string checked = required_request_id(req);
             std::optional<AuthSession> session;
-            if (authenticated) session = authenticate(req);
+            if (authenticated) {
+                session = authenticate(req);
+                limitWrite(req, *session);
+            }
             operation(session.value_or(AuthSession{}), checked);
             auto response = HttpResponse::newHttpResponse();
             response->setStatusCode(k204NoContent);
@@ -98,10 +114,13 @@ private:
     void registerRunRoutes();
     CoreService& service_;
     const Config& config_;
+    std::shared_ptr<std::counting_semaphore<200>> stream_slots_ =
+        std::make_shared<std::counting_semaphore<200>>(200);
 };
 } // namespace
 
 struct StreamState {
+    std::shared_ptr<void> slot;
     std::shared_ptr<ResponseStream> stream;
     trantor::TimerId timer{0};
     long long cursor{0};
@@ -124,6 +143,7 @@ void Api::registerRoutes()
         const std::string rid = request_id_from(req->getHeader("x-request-id"));
         try {
             enforce_origin(req);
+            service_.checkRequestRate("login:" + req->peerAddr().toIp(), 8);
             auto body = parse_body(req);
             require_allowed_fields(body, {"username", "password"});
             auto result = service_.login(json_string(body, "username"), json_string(body, "password"), required_request_id(req));
@@ -147,6 +167,7 @@ void Api::registerRoutes()
         try {
             enforce_origin(req);
             auto session = authenticate(req);
+            limitWrite(req, session);
             service_.logout(session.token, session.user_id, required_request_id(req));
             auto response = HttpResponse::newHttpResponse();
             response->setStatusCode(k204NoContent);
@@ -406,16 +427,18 @@ void Api::registerRoutes()
             const std::string conversation_id = conversationId;
             const std::string user_id = session.user_id;
             auto state = std::make_shared<StreamState>();
+            state->slot = reserveStream();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
                 [this, state, user_id, conversation_id, checked, token = session.token](ResponseStreamPtr stream) {
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
-                    state->stream->send("retry: 2000\n\n");
+                    if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
                     auto close = [state]() {
                         if (state->closed) return;
                         state->closed = true;
                         if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
                         state->stream->close();
+                        state->slot.reset();
                     };
                     auto pump = [this, state, user_id, conversation_id, checked, close, token]() {
                         if (state->closed) return;
@@ -491,16 +514,18 @@ void Api::registerRunRoutes()
             const std::string run_id = eventRunId;
             const std::string user_id = session.user_id;
             auto state = std::make_shared<StreamState>();
+            state->slot = reserveStream();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
                 [this, state, user_id, run_id, checked, token = session.token](ResponseStreamPtr stream) {
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
-                    state->stream->send("retry: 2000\n\n");
+                    if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
                     auto close = [state]() {
                         if (state->closed) return;
                         state->closed = true;
                         if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
                         state->stream->close();
+                        state->slot.reset();
                     };
                     auto pump = [this, state, user_id, run_id, checked, close, token]() {
                         if (state->closed) return;
@@ -554,6 +579,10 @@ void runHttpServer(CoreService& service, const Config& config)
     Api api(service, config);
     api.registerRoutes();
     app.registerBeginningAdvice([&service, age = config.review_reminder_age_seconds]() {
+        drogon::app().getLoop()->runEvery(60.0, [&service]() {
+            try { service.pruneRequestRates(); }
+            catch (const std::exception&) { LOG_WARN << "Request rate cleanup failed"; }
+        });
         drogon::app().getLoop()->runEvery(5.0, [&service, age]() {
             try { service.createReviewReminders(age); }
             catch (const std::exception& error) { LOG_WARN << "Review reminder check failed: " << error.what(); }

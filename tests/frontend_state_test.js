@@ -93,6 +93,15 @@ const context = {
 vm.createContext(context);
 document.getElementById('new-capability-gap');
 vm.runInContext(fs.readFileSync('frontend/app.js', 'utf8'), context);
+const review = (before, after) =>
+  JSON.parse(vm.runInContext(`JSON.stringify(documentLineDiff(${JSON.stringify(before)}, ${JSON.stringify(after)}))`, context));
+assert.deepStrictEqual(review('same\r\nold', 'same\nnew').rows, [
+  [' ', 1, 1, 'same'], ['-', 2, null, 'old'], ['+', null, 2, 'new'],
+]);
+assert.deepStrictEqual(review('', 'added').rows, [['+', null, 1, 'added']]);
+assert.deepStrictEqual(review('same', 'same').rows, []);
+assert.strictEqual(review('', 'added\n'.repeat(700)).rows.length, 600);
+assert.strictEqual(review('', 'added\n'.repeat(700)).truncated, true);
 context.__originalSelectConversation = vm.runInContext('selectConversation', context);
 
 (async () => {

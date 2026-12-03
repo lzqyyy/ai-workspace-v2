@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.6.0
+  version: 1.7.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -1213,6 +1213,9 @@ components:
             properties:
               id: { type: string, format: uuid }
               base_version: { type: integer, minimum: 0 }
+              base_content:
+                type: string
+                description: Original content when the proposal base predates the returned version history.
               content: { type: string }
               status: { type: string, enum: [pending, accepted, rejected] }
               author_id: { type: string, format: uuid }
@@ -1265,6 +1268,14 @@ components:
           properties:
             characters: { type: integer, minimum: 0 }
             lines: { type: integer, minimum: 0 }
+            body_characters:
+              type: integer
+              minimum: 0
+              description: Unicode code points outside heading lines, excluding line separators.
+            heading_count: { type: integer, minimum: 0 }
+            headings: { type: array, maxItems: 20, items: { type: string } }
+            todo_count: { type: integer, minimum: 0 }
+            open_markers: { type: array, maxItems: 20, items: { type: string } }
     RoomPluginAction:
       type: object
       additionalProperties: false

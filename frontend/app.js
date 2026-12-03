@@ -580,6 +580,50 @@ async function createConversation() {
 const roomPluginLabels = {'doc-stats': '文档统计', 'review-reminder': '待审变更提醒'};
 const proposalLabels = {pending: '待审阅', accepted: '已接受', rejected: '已拒绝'};
 
+function documentLineDiff(before, after) {
+  const lines = (text) => text ? text.replace(/\r\n?/g, '\n').split('\n') : [];
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  const limit = 4000;
+  const oldSize = Math.min(oldLines.length, limit);
+  const newSize = Math.min(newLines.length, limit);
+  const width = newSize + 1;
+  // ponytail: bounded LCS for room documents. Use a linear-space diff if the line limit increases.
+  const lengths = new Uint16Array((oldSize + 1) * width);
+  for (let old = oldSize - 1; old >= 0; old--) {
+    for (let next = newSize - 1; next >= 0; next--) {
+      const index = old * width + next;
+      lengths[index] = oldLines[old] === newLines[next]
+        ? lengths[index + width + 1] + 1
+        : Math.max(lengths[index + width], lengths[index + 1]);
+    }
+  }
+  const rows = [];
+  const visible = new Set();
+  let old = 0, next = 0, added = 0, removed = 0;
+  while (old < oldSize || next < newSize) {
+    if (old < oldSize && next < newSize && oldLines[old] === newLines[next]) {
+      rows.push([' ', old + 1, next + 1, oldLines[old]]);
+      old++;
+      next++;
+      continue;
+    }
+    for (let index = Math.max(0, rows.length - 3); index <= rows.length + 3; index++) visible.add(index);
+    if (old < oldSize && (next === newSize || lengths[(old + 1) * width + next] >= lengths[old * width + next + 1])) {
+      rows.push(['-', old + 1, null, oldLines[old++]]);
+      removed++;
+    } else {
+      rows.push(['+', null, next + 1, newLines[next++]]);
+      added++;
+    }
+  }
+  const contextRows = rows.filter((_, index) => visible.has(index));
+  return {
+    rows: contextRows.slice(0, 600), added, removed,
+    truncated: oldSize < oldLines.length || newSize < newLines.length || contextRows.length > 600,
+  };
+}
+
 function roomElement(tag, text, className = '') {
   const element = document.createElement(tag);
   element.textContent = text;
@@ -682,6 +726,12 @@ async function openRoomWorkspace(conversation = null) {
           if (!current()) return;
           const stats = response.document_stats;
           result.textContent = `${stats.characters} 字符 · ${stats.lines} 行`;
+          if (stats.body_characters !== undefined) {
+            result.textContent += ` · 正文 ${stats.body_characters} 字符 · ${stats.heading_count} 个标题 · ${stats.todo_count} 项待办`;
+            for (const [label, items] of [['标题', stats.headings], ['待办', stats.open_markers]]) {
+              if (items.length) result.append(roomElement('span', `\n${label}（最多 20 项）\n${items.join('\n')}`, 'room-stat-list'));
+            }
+          }
         } catch (error) { if (current()) errorText.textContent = error.message; }
         finally { statsButton.disabled = false; }
       });
@@ -709,9 +759,27 @@ async function openRoomWorkspace(conversation = null) {
     for (const proposal of data.proposals) {
       const entry = roomElement('details', '');
       const base = data.versions.find((version) => version.version === proposal.base_version);
+      const original = proposal.base_version === 0 ? '' : base?.content ?? proposal.base_content;
       entry.append(roomElement('summary', `${proposalLabels[proposal.status]} · 基于版本 ${proposal.base_version}`));
-      if (base || proposal.base_version === 0)
-        entry.append(roomElement('h4', '原文'), roomElement('pre', base?.content || '', 'room-document-preview'));
+      if (original !== undefined) {
+        const changes = roomElement('div', '');
+        entry.append(changes);
+        entry.addEventListener('toggle', () => {
+          if (!entry.open || changes.hasChildNodes()) return;
+          const diff = documentLineDiff(original, proposal.content);
+          changes.append(roomElement('h4', !diff.rows.length && !diff.truncated
+            ? '无逐行变更' : `逐行变更 · 新增 ${diff.added} 行 · 删除 ${diff.removed} 行`));
+          if (diff.truncated) changes.append(roomElement('p', '差异预览已截断，可查看下方完整原文与提案。', 'muted'));
+          if (!diff.rows.length) return;
+          const preview = roomElement('div', '', 'room-document-preview');
+          for (const [op, old, next, text] of diff.rows) {
+            preview.append(roomElement('div', `${op} ${old ?? '·'} → ${next ?? '·'}  ${text}`,
+              op === '+' ? 'room-diff-added' : op === '-' ? 'room-diff-removed' : ''));
+          }
+          changes.append(preview);
+        });
+        entry.append(roomElement('h4', '原文'), roomElement('pre', original, 'room-document-preview'));
+      }
       entry.append(roomElement('h4', '提案正文'), roomElement('pre', proposal.content, 'room-document-preview'));
       if (manage && proposal.status === 'pending') {
         entry.append(roomButton('接受', () => act('accept_proposal', {proposal_id: proposal.id})),

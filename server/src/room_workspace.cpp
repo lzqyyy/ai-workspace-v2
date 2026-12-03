@@ -35,6 +35,36 @@ std::string document_content(const Json& body)
     return content;
 }
 
+Json document_stats(const std::string& content)
+{
+    Json headings = Json::array();
+    Json open_markers = Json::array();
+    std::size_t heading_count = 0, todo_count = 0, body_characters = 0;
+    for (std::size_t start = 0; start < content.size();) {
+        const auto end = content.find_first_of("\r\n", start);
+        const auto line = content.substr(start, end == std::string::npos ? end : end - start);
+        const auto text = trim(line);
+        if (text.starts_with('#')) {
+            ++heading_count;
+            if (headings.size() < 20) headings.push_back(text);
+        } else {
+            body_characters += utf8_codepoint_length(line);
+        }
+        if (text.find("TODO") != std::string::npos || text.find("待办") != std::string::npos ||
+            text.starts_with("- [ ] ") || text.starts_with("* [ ] ") || text.starts_with("+ [ ] ")) {
+            ++todo_count;
+            if (open_markers.size() < 20) open_markers.push_back(text);
+        }
+        if (end == std::string::npos) break;
+        start = end + 1;
+        if (content[end] == '\r' && start < content.size() && content[start] == '\n') ++start;
+    }
+    return {{"characters", utf8_codepoint_length(content)},
+            {"lines", content.empty() ? 0 : 1 + std::count(content.begin(), content.end(), '\n')},
+            {"body_characters", body_characters}, {"heading_count", heading_count}, {"headings", headings},
+            {"todo_count", todo_count}, {"open_markers", open_markers}};
+}
+
 } // namespace
 
 Json CoreService::listRoomInvitations(const std::string& user_id, const std::string& project_id,
@@ -81,14 +111,17 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
     for (int row = 0; row < versions.rows(); ++row)
         history.push_back({{"version", std::stoll(versions.get(row, 0))}, {"content", versions.get(row, 1)}});
     auto proposals = s.query(
-        "SELECT id::text,base_version::text,content,status,author_id::text "
-        "FROM conversation_proposals WHERE conversation_id=$1 ORDER BY created_at DESC,id LIMIT 100",
-        {conversation_id});
+        "SELECT q.id::text,q.base_version::text,q.content,q.status,q.author_id::text,b.content "
+        "FROM conversation_proposals q LEFT JOIN conversation_document_versions b "
+        "ON b.conversation_id=q.conversation_id AND b.version=q.base_version AND b.version < $2::bigint "
+        "WHERE q.conversation_id=$1 ORDER BY q.created_at DESC,q.id LIMIT 100",
+        {conversation_id, versions.rows() ? versions.get(versions.rows() - 1, 0) : "0"});
     Json cards = Json::array();
     for (int row = 0; row < proposals.rows(); ++row) {
         cards.push_back({{"id", proposals.get(row, 0)}, {"base_version", std::stoll(proposals.get(row, 1))},
                          {"content", proposals.get(row, 2)}, {"status", proposals.get(row, 3)},
                          {"author_id", proposals.get(row, 4)}});
+        if (!proposals.is_null(row, 5)) cards.back()["base_content"] = proposals.get(row, 5);
     }
     Json invitations = Json::array();
     Json grants = Json::array();
@@ -136,8 +169,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
             audit(s, "user", user_id, "room.invoke_doc_stats", "conversation", conversation_id, "success", request_id,
                   {{"plugin_id", "doc-stats"}});
             s.commit();
-            return {{"ok", true}, {"document_stats", {{"characters", utf8_codepoint_length(content)},
-                    {"lines", content.empty() ? 0 : 1 + std::count(content.begin(), content.end(), '\n')}}}};
+            return {{"ok", true}, {"document_stats", document_stats(content)}};
         }
         if (action == "accept_invitation") {
             require_allowed_fields(body, {"action"});

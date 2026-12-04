@@ -706,16 +706,18 @@ async function openRoomWorkspace(conversation = null) {
     const edit = canWrite() && conversation.status === 'active';
     const manage = edit && data.can_manage;
     const act = (action, fields) => post(roomPath, action, fields);
-    if (data.can_invoke_room_digest) {
-      const digest = roomSection(root, '房间速览');
+    const callablePlugins = plugins.items.filter(({id}) => data.callable_plugins?.includes(id));
+    const invokePlugin = (plugin) => api(roomPath, {
+      method: 'POST', body: JSON.stringify({action: 'invoke_plugin', plugin_id: plugin.id}),
+    });
+    for (const plugin of callablePlugins.filter(({handler}) => handler === 'room-digest')) {
+      const digest = roomSection(root, plugin.name);
       const output = roomElement('div', '');
       output.setAttribute('aria-live', 'polite');
       const refresh = roomButton('生成速览', async () => {
         refresh.disabled = true;
         try {
-          const {room_digest: summary} = await api(roomPath, {
-            method: 'POST', body: JSON.stringify({action: 'invoke_room_digest'}),
-          });
+          const {room_digest: summary} = await invokePlugin(plugin);
           if (!current()) return;
           output.replaceChildren(roomElement('p', `近期 ${summary.messages} 条消息 · ${summary.pending_proposals} 条待审变更`));
           for (const participant of summary.participants)
@@ -766,15 +768,15 @@ async function openRoomWorkspace(conversation = null) {
     editor.readOnly = !edit;
     editor.setAttribute('aria-label', '共享文档正文');
     doc.append(editor);
-    if (data.can_invoke_doc_stats) {
+    for (const plugin of callablePlugins.filter(({handler}) => handler === 'doc-stats')) {
       const result = roomElement('p', '', 'muted');
       result.setAttribute('role', 'status');
-      const statsButton = roomButton('统计已保存的文档', async () => {
+      const statsButton = roomButton(plugin.id === 'doc-stats' ? '统计已保存的文档' : plugin.name, async () => {
         statsButton.disabled = true;
         result.textContent = '';
         errorText.textContent = '';
         try {
-          const response = await api(roomPath, {method: 'POST', body: JSON.stringify({action: 'invoke_doc_stats'})});
+          const response = await invokePlugin(plugin);
           if (!current()) return;
           const stats = response.document_stats;
           result.textContent = `${stats.characters} 字符 · ${stats.lines} 行`;
@@ -879,25 +881,26 @@ async function openRoomWorkspace(conversation = null) {
     }
     if (manage && plugins.items.some((plugin) => plugin.installed)) {
       const grants = roomSection(root, '房间插件授权');
+      const nameOf = (id) => state.members.find((member) => member.user_id === id)?.user?.display_name || id;
+      const roomMembers = state.members.filter(({user_id: id}) => conversation.visibility !== 'invited' ||
+        id === conversation.owner_id || data.invitations.some((invite) => invite.user_id === id && invite.accepted));
       for (const plugin of plugins.items.filter((item) => item.installed)) {
-        if (plugin.id === 'doc-stats') {
+        if (plugin.id !== 'review-reminder') {
+          const grantees = data.plugin_member_grants?.[plugin.id] ?? [];
           const picker = roomElement('select', '');
-          picker.setAttribute('aria-label', '文档统计授权对象');
-          const nameOf = (id) => state.members.find((member) => member.user_id === id)?.user?.display_name || id;
-          const statsMembers = state.members.filter(({user_id: id}) => conversation.visibility !== 'invited' ||
-            id === conversation.owner_id || data.invitations.some((invite) => invite.user_id === id && invite.accepted));
-          for (const {user_id: id} of statsMembers) {
-            if (data.document_stats_grantees.includes(id)) continue;
+          picker.setAttribute('aria-label', `${plugin.name}授权对象`);
+          for (const {user_id: id} of roomMembers) {
+            if (grantees.includes(id)) continue;
             const option = roomElement('option', nameOf(id));
             option.value = id;
             picker.append(option);
           }
-          grants.append(roomElement('h4', roomPluginLabels[plugin.id]));
+          grants.append(roomElement('h4', plugin.name));
           if (picker.options.length)
             grants.append(picker, roomButton('授权成员', () => act('grant_plugin', {plugin_id: plugin.id, user_id: picker.value})));
-          for (const id of data.document_stats_grantees) {
+          for (const id of grantees) {
             const row = roomElement('div', nameOf(id), 'settings-row');
-            row.append(roomButton('撤销文档统计授权', () => act('revoke_plugin', {plugin_id: plugin.id, user_id: id})));
+            row.append(roomButton(`撤销${plugin.name}授权`, () => act('revoke_plugin', {plugin_id: plugin.id, user_id: id})));
             grants.append(row);
           }
           continue;

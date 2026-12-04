@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.9.0
+  version: 1.10.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -1238,6 +1238,16 @@ components:
           items: { type: string, format: uuid }
         can_invoke_doc_stats: { type: boolean }
         can_invoke_room_digest: { type: boolean }
+        callable_plugins:
+          description: Enabled plugins with an explicit grant for the authenticated member in this room.
+          type: array
+          items: { type: string }
+        plugin_member_grants:
+          description: Grants by plugin ID, visible only to room managers.
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string, format: uuid }
         can_authorize_review_agent: { type: boolean }
         tool_agents:
           type: array
@@ -1268,16 +1278,16 @@ components:
         invite and revoke_invitation take user_id. accept_invitation uses the authenticated user.
         save_document and propose take base_version and content. restore_document takes base_version and version.
         accept_proposal and reject_proposal take proposal_id. grant_plugin and revoke_plugin take plugin_id.
-        doc-stats grants also require user_id. review-reminder grants authorize the room's background task.
-        invoke_doc_stats uses the authenticated member and checks the grant, enabled plugin and room access.
-        invoke_room_digest checks the room grant, enabled plugin and room access.
+        Member-callable plugin grants require user_id. review-reminder grants authorize the room's background task.
+        invoke_plugin takes plugin_id. The installed handler, enabled state, member grant and room access are checked.
+        invoke_doc_stats and invoke_room_digest invoke the respective built-in plugin using the same member checks.
         set_review_quiet_window takes quiet_seconds. authorize_review_agent takes enabled and requires the default Agent's owner.
         grant_agent_tool takes agent_id, scope and optional ttl_seconds. Omitting ttl_seconds grants until revoked.
         revoke_agent_tool takes agent_id and scope. The Agent owner grants access. The owner or room manager can revoke it.
       properties:
         action:
           type: string
-          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
+          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
         user_id: { type: string, format: uuid }
         agent_id: { type: string, format: uuid }
         scope: { type: string, enum: [doc.read, change.propose] }
@@ -1286,7 +1296,7 @@ components:
         version: { type: integer, minimum: 1 }
         content: { type: string, maxLength: 32000 }
         proposal_id: { type: string, format: uuid }
-        plugin_id: { type: string }
+        plugin_id: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
         enabled: { type: boolean }
         quiet_seconds: { type: integer, minimum: 0, maximum: 86400 }
     RoomActionResult:
@@ -1345,6 +1355,7 @@ components:
               name: { type: string }
               version: { type: string }
               permission: { type: string, enum: [room.read, room.write] }
+              handler: { type: string, enum: [doc-stats, room-digest, review-reminder] }
               installed: { type: boolean }
               enabled: { type: boolean }
     ProjectRoomInvitations:

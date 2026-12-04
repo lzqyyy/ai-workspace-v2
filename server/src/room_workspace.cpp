@@ -1,6 +1,7 @@
 #include "core.hpp"
 #include <filesystem>
 #include <fstream>
+#include <regex>
 
 namespace ws {
 namespace {
@@ -19,45 +20,51 @@ std::string proposal_insert(PgSession& s, const std::string& room, long long bas
     return id;
 }
 
-bool can_invoke_doc_stats(PgSession& session, const std::string& conversation_id, const std::string& user_id)
-{
-    return session.query(
-        "SELECT 1 FROM conversation_doc_stats_grants g JOIN project_room_plugins p USING(project_id) "
-        "WHERE g.conversation_id=$1 AND g.user_id=$2 AND p.plugin_id='doc-stats' AND p.enabled",
-        {conversation_id, user_id}).rows() == 1;
-}
-
 const Json& room_plugins()
 {
     static const Json catalog = [] {
+        const std::regex plugin_id("^[a-z][a-z0-9-]{0,63}$");
+        const std::regex version_number("^[0-9]+\\.[0-9]+\\.[0-9]+$");
+        const Json permissions = {{"doc-stats", "room.read"}, {"room-digest", "room.read"},
+                                  {"review-reminder", "room.write"}};
         Json items = Json::object();
         std::error_code error;
         for (auto entry = std::filesystem::directory_iterator("room_plugins", error);
              !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
             const auto id = entry->path().filename().string();
-            if (id != "doc-stats" && id != "review-reminder" && id != "room-digest") continue;
+            if (!std::regex_match(id, plugin_id)) continue;
             std::ifstream input(entry->path() / "plugin.json", std::ios::binary);
             char bytes[4097];
             input.read(bytes, sizeof bytes);
             if (!input.eof() || input.bad() || input.gcount() == 0) continue;
             auto manifest = Json::parse(bytes, bytes + input.gcount(), nullptr, false);
-            const auto permission = id == "review-reminder" ? "room.write" : "room.read";
             if (!manifest.is_object() || !manifest.contains("id") || manifest["id"] != id ||
                 !manifest.contains("name") || !manifest["name"].is_string() ||
                 !manifest.contains("version") || !manifest["version"].is_string() ||
-                !manifest.contains("permission") || manifest["permission"] != permission) continue;
+                !manifest.contains("permission") ||
+                (manifest.contains("handler") && !manifest["handler"].is_string())) continue;
+            const auto name = manifest["name"].get<std::string>();
+            const auto version = manifest["version"].get<std::string>();
+            if (trim(name).empty() || name.size() > 240 || name.find('\0') != std::string::npos ||
+                version.size() > 32 || !std::regex_match(version, version_number)) continue;
+            const auto handler = manifest.value("handler", id);
+            if (!permissions.contains(handler) || manifest["permission"] != permissions[handler] ||
+                (permissions.contains(id) && handler != id) ||
+                (handler == "review-reminder" && id != handler)) continue;
             items[id] = {{"id", id}, {"name", manifest["name"]}, {"version", manifest["version"]},
-                         {"permission", permission}};
+                         {"permission", permissions[handler]}, {"handler", handler}};
         }
         return items;
     }();
     return catalog;
 }
 
-void require_room_plugin(const std::string& plugin)
+const Json& require_room_plugin(const std::string& plugin)
 {
-    if (!room_plugins().contains(plugin))
+    const auto found = room_plugins().find(plugin);
+    if (found == room_plugins().end())
         throw ServiceError(404, "NOT_FOUND", "room plugin not found");
+    return *found;
 }
 
 bool room_plugin_granted(PgSession& s, const std::string& conversation_id, const std::string& plugin)
@@ -228,7 +235,22 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
     }
     Json invitations = Json::array();
     Json grants = Json::array();
-    Json stats_grantees = Json::array();
+    Json member_grants = Json::object();
+    Json callable = Json::array();
+    const auto grants_for_members = s.query(
+        "SELECT g.plugin_id,g.user_id::text,p.handler,p.enabled::text FROM conversation_member_plugin_grants g "
+        "JOIN project_room_plugins p USING(project_id,plugin_id) WHERE g.conversation_id=$1 "
+        "AND (g.user_id=$2 OR $3::boolean) ORDER BY g.plugin_id,g.user_id",
+        {conversation_id, user_id, manager ? "true" : "false"});
+    for (int row = 0; row < grants_for_members.rows(); ++row) {
+        const auto id = grants_for_members.get(row, 0);
+        const auto member = grants_for_members.get(row, 1);
+        const auto manifest = room_plugins().find(id);
+        if (manifest == room_plugins().end() ||
+            (*manifest)["handler"].get_ref<const std::string&>() != grants_for_members.get(row, 2)) continue;
+        if (manager) member_grants[id].push_back(member);
+        if (member == user_id && grants_for_members.get(row, 3) == "true") callable.push_back(id);
+    }
     if (manager) {
         auto members = s.query("SELECT user_id::text,accepted::text FROM conversation_invitations "
                                "WHERE conversation_id=$1 ORDER BY user_id", {conversation_id});
@@ -237,16 +259,15 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
         auto plugins = s.query("SELECT plugin_id FROM conversation_plugin_grants WHERE conversation_id=$1 ORDER BY plugin_id",
                                {conversation_id});
         for (int row = 0; row < plugins.rows(); ++row) grants.push_back(plugins.get(row, 0));
-        auto stats = s.query("SELECT user_id::text FROM conversation_doc_stats_grants "
-                             "WHERE conversation_id=$1 ORDER BY user_id", {conversation_id});
-        for (int row = 0; row < stats.rows(); ++row) stats_grantees.push_back(stats.get(row, 0));
     }
     return {{"document", {{"version", version}, {"content", content}}}, {"versions", history},
             {"proposals", cards}, {"reminders", reminders}, {"invitations", invitations},
-            {"can_manage", manager}, {"plugin_grants", grants}, {"document_stats_grantees", stats_grantees},
+            {"can_manage", manager}, {"plugin_grants", grants},
+            {"document_stats_grantees", member_grants.value("doc-stats", Json::array())},
+            {"plugin_member_grants", member_grants}, {"callable_plugins", callable},
             {"tool_agents", tool_agents},
-            {"can_invoke_doc_stats", room_plugins().contains("doc-stats") && can_invoke_doc_stats(s, conversation_id, user_id)},
-            {"can_invoke_room_digest", room_plugin_granted(s, conversation_id, "room-digest")},
+            {"can_invoke_doc_stats", std::find(callable.begin(), callable.end(), "doc-stats") != callable.end()},
+            {"can_invoke_room_digest", std::find(callable.begin(), callable.end(), "room-digest") != callable.end()},
             {"review_reminder_quiet_seconds", std::stoi(room.get(0, 2))},
             {"review_reminder_in_chat", !room.is_null(0, 3) && room.get(0, 3) == "true"},
             {"can_authorize_review_agent", role != "viewer" && room.get(0, 4) == user_id}};
@@ -266,29 +287,38 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         const auto project_id = room.get(0, 0);
         Json result = {{"ok", true}};
         Json metadata = Json::object();
-        if (action == "invoke_doc_stats") {
-            require_allowed_fields(body, {"action"});
+        if (action == "invoke_plugin" || action == "invoke_doc_stats" || action == "invoke_room_digest") {
+            const bool generic = action == "invoke_plugin";
+            if (generic) require_allowed_fields(body, {"action", "plugin_id"});
+            else require_allowed_fields(body, {"action"});
+            const auto plugin = generic ? json_string(body, "plugin_id") :
+                action == "invoke_doc_stats" ? "doc-stats" : "room-digest";
             requireRoomRole(s, project_id, conversation_id, user_id, true, "room.read", request_id);
-            if (!room_plugins().contains("doc-stats") || !can_invoke_doc_stats(s, conversation_id, user_id))
-                throw ServiceError(403, "FORBIDDEN", "document statistics are not authorized");
-            auto document = s.query("SELECT content FROM conversation_document_versions WHERE conversation_id=$1 "
-                                    "ORDER BY version DESC LIMIT 1", {conversation_id});
-            const auto content = document.rows() ? document.get(0, 0) : "";
-            audit(s, "user", user_id, "room.invoke_doc_stats", "conversation", conversation_id, "success", request_id,
-                  {{"plugin_id", "doc-stats"}});
+            const auto manifest = room_plugins().find(plugin);
+            if (manifest == room_plugins().end())
+                throw ServiceError(403, "FORBIDDEN", "room plugin is not available");
+            const auto handler = (*manifest)["handler"].get<std::string>();
+            const auto audit_action = handler == "doc-stats" ? "room.invoke_doc_stats" : "room.invoke_digest";
+            if (handler == "review-reminder" || s.query(
+                    "SELECT 1 FROM conversation_member_plugin_grants g JOIN project_room_plugins p USING(project_id,plugin_id) "
+                    "WHERE g.conversation_id=$1 AND g.user_id=$2 AND g.plugin_id=$3 AND p.handler=$4 AND p.enabled",
+                    {conversation_id, user_id, plugin, handler}).rows() != 1) {
+                audit(s, "user", user_id, "room.invoke_plugin", "conversation", conversation_id, "denied", request_id,
+                      {{"plugin_id", plugin}});
+                s.commit();
+                throw ServiceError(403, "FORBIDDEN", "room plugin is not authorized for this member");
+            }
+            if (handler == "doc-stats") {
+                auto document = s.query("SELECT content FROM conversation_document_versions WHERE conversation_id=$1 "
+                                        "ORDER BY version DESC LIMIT 1", {conversation_id});
+                result["document_stats"] = document_stats(document.rows() ? document.get(0, 0) : "");
+            } else {
+                result["room_digest"] = room_digest(s, conversation_id);
+            }
+            audit(s, "user", user_id, audit_action, "conversation", conversation_id, "success", request_id,
+                  {{"plugin_id", plugin}});
             s.commit();
-            return {{"ok", true}, {"document_stats", document_stats(content)}};
-        }
-        if (action == "invoke_room_digest") {
-            require_allowed_fields(body, {"action"});
-            requireRoomRole(s, project_id, conversation_id, user_id, false, "room.read", request_id);
-            if (!room_plugin_granted(s, conversation_id, "room-digest"))
-                throw ServiceError(403, "FORBIDDEN", "room digest is not authorized");
-            auto digest = room_digest(s, conversation_id);
-            audit(s, "user", user_id, "room.invoke_digest", "conversation", conversation_id, "success", request_id,
-                  {{"plugin_id", "room-digest"}});
-            s.commit();
-            return {{"ok", true}, {"room_digest", digest}};
+            return result;
         }
         if (action == "accept_invitation") {
             require_allowed_fields(body, {"action"});
@@ -368,7 +398,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                 } else {
                     s.query("DELETE FROM conversation_invitations WHERE conversation_id=$1 AND user_id=$2",
                             {conversation_id, target});
-                    s.query("DELETE FROM conversation_doc_stats_grants WHERE conversation_id=$1 AND user_id=$2",
+                    s.query("DELETE FROM conversation_member_plugin_grants WHERE conversation_id=$1 AND user_id=$2",
                             {conversation_id, target});
                     // Serialize with event appends and job completion through the Run row.
                     s.query("DELETE FROM conversation_agent_tool_grants g USING agents a "
@@ -380,31 +410,32 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                 }
             } else if (action == "grant_plugin" || action == "revoke_plugin") {
                 const auto plugin = json_string(body, "plugin_id");
-                if (plugin == "doc-stats") require_allowed_fields(body, {"action", "plugin_id", "user_id"});
+                const auto handler = require_room_plugin(plugin)["handler"].get<std::string>();
+                const bool by_member = handler != "review-reminder";
+                if (by_member) require_allowed_fields(body, {"action", "plugin_id", "user_id"});
                 else require_allowed_fields(body, {"action", "plugin_id"});
-                require_room_plugin(plugin);
                 metadata["plugin_id"] = plugin;
                 if (!manager) throw ServiceError(403, "FORBIDDEN", "room management is required");
                 const auto target = json_string(body, "user_id");
-                if (plugin == "doc-stats") {
+                if (by_member) {
                     require_uuid(target, "user_id");
                     metadata["member_user_id"] = target;
                 }
                 if (action == "grant_plugin") {
-                    auto installed = s.query("SELECT 1 FROM project_room_plugins WHERE project_id=$1 AND plugin_id=$2",
-                                             {project_id, plugin});
+                    auto installed = s.query("SELECT 1 FROM project_room_plugins WHERE project_id=$1 AND plugin_id=$2 AND handler=$3",
+                                             {project_id, plugin, handler});
                     if (installed.rows() != 1) throw ServiceError(409, "CONFLICT", "plugin must be installed first");
-                    if (plugin == "doc-stats") {
+                    if (by_member) {
                         requireRoomRole(s, project_id, conversation_id, target, false, "room.read", request_id);
-                        s.query("INSERT INTO conversation_doc_stats_grants(conversation_id,project_id,user_id) "
-                                "VALUES($1,$2,$3) ON CONFLICT DO NOTHING", {conversation_id, project_id, target});
+                        s.query("INSERT INTO conversation_member_plugin_grants(conversation_id,project_id,plugin_id,user_id) "
+                                "VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", {conversation_id, project_id, plugin, target});
                     } else {
                         s.query("INSERT INTO conversation_plugin_grants(conversation_id,project_id,plugin_id) "
                                 "VALUES($1,$2,$3) ON CONFLICT DO NOTHING", {conversation_id, project_id, plugin});
                     }
-                } else if (plugin == "doc-stats") {
-                    s.query("DELETE FROM conversation_doc_stats_grants WHERE conversation_id=$1 AND user_id=$2",
-                            {conversation_id, target});
+                } else if (by_member) {
+                    s.query("DELETE FROM conversation_member_plugin_grants WHERE conversation_id=$1 AND plugin_id=$2 AND user_id=$3",
+                            {conversation_id, plugin, target});
                 } else {
                     s.query("DELETE FROM conversation_plugin_grants WHERE conversation_id=$1 AND plugin_id=$2",
                             {conversation_id, plugin});
@@ -574,14 +605,15 @@ Json CoreService::listRoomPlugins(const std::string& user_id, const std::string&
     require_uuid(project_id, "project_id");
     auto s = db_.session();
     requireProjectRole(s, project_id, user_id, false, "room.read", request_id);
-    auto rows = s.query("SELECT plugin_id,enabled::text FROM project_room_plugins WHERE project_id=$1", {project_id});
+    auto rows = s.query("SELECT plugin_id,enabled::text,handler FROM project_room_plugins WHERE project_id=$1", {project_id});
     Json items = Json::array();
     for (const auto& [id, manifest] : room_plugins().items()) {
         auto item = manifest;
+        const auto& handler = manifest["handler"].get_ref<const std::string&>();
         item["installed"] = false;
         item["enabled"] = false;
         for (int row = 0; row < rows.rows(); ++row) {
-            if (rows.get(row, 0) != id) continue;
+            if (rows.get(row, 0) != id || rows.get(row, 2) != handler) continue;
             item["installed"] = true;
             item["enabled"] = rows.get(row, 1) == "true";
         }
@@ -594,7 +626,7 @@ Json CoreService::updateRoomPlugin(const std::string& user_id, const std::string
                                    const std::string& plugin_id, const Json& body, const std::string& request_id)
 {
     require_uuid(project_id, "project_id");
-    require_room_plugin(plugin_id);
+    const auto handler = require_room_plugin(plugin_id)["handler"].get<std::string>();
     require_allowed_fields(body, {"action"});
     const auto action = json_string(body, "action");
     if (action != "install" && action != "enable" && action != "disable")
@@ -606,10 +638,14 @@ Json CoreService::updateRoomPlugin(const std::string& user_id, const std::string
         if (s.query("SELECT status FROM projects WHERE id=$1", {project_id}).get(0, 0) != "active")
             throw ServiceError(409, "CONFLICT", "project is archived");
         if (action == "install") {
-            s.query("INSERT INTO project_room_plugins(project_id,plugin_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-                    {project_id, plugin_id});
-        } else if (s.query("UPDATE project_room_plugins SET enabled=$3 WHERE project_id=$1 AND plugin_id=$2 RETURNING enabled",
-                           {project_id, plugin_id, action == "enable" ? "true" : "false"}).rows() != 1) {
+            s.query("INSERT INTO project_room_plugins(project_id,plugin_id,handler) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+                    {project_id, plugin_id, handler});
+            if (s.query("SELECT 1 FROM project_room_plugins WHERE project_id=$1 AND plugin_id=$2 AND handler=$3",
+                        {project_id, plugin_id, handler}).rows() != 1)
+                throw ServiceError(409, "CONFLICT", "plugin handler changed; deploy it under a new plugin ID");
+        } else if (s.query("UPDATE project_room_plugins SET enabled=$4 WHERE project_id=$1 AND plugin_id=$2 AND handler=$3 "
+                           "RETURNING enabled",
+                           {project_id, plugin_id, handler, action == "enable" ? "true" : "false"}).rows() != 1) {
             throw ServiceError(409, "CONFLICT", "plugin must be installed first");
         }
         audit(s, "user", user_id, "room.plugin." + action, "project", project_id, "success", request_id,

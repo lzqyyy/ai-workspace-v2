@@ -8,6 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| WORKSPACE-PLUGIN-MEMBER-GRANTS 房间插件清单及成员授权 | COORD | REVIEW | [验收交接](handoffs/room-plugin-member-grants.md) |
 | WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | REVIEW | [验收交接](handoffs/room-agent-tools.md) |
 | G00 独立仓与目录骨架 | COORD | DONE | 独立 Git 仓、CMake、目录与 README |
 | G01 冻结契约 | COORD | DONE | OpenAPI 3.1、Proto、SSE、错误码、ADR |

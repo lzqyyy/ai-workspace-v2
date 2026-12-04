@@ -155,6 +155,39 @@ def main():
         retried = owner.request("POST", retry_path, headers=headers)
         assert "message" not in retried and owner.request("POST", retry_path, headers=headers)["run_id"] == retried["run_id"]
         finish(claim_run(retried["run_id"], [recent, search], prompt))
+
+        plugin = os.environ.get("ROOM_AGENT_PLUGIN_ALIAS", "doc-stats")
+        plugin_tool = f"room_plugin_{plugin}"
+        plugin_path = f"{project_path}/room-plugins/{plugin}"
+        plugin_grant = dict(read_grant, scope=f"plugin.{plugin}")
+        catalog = {item["id"]: item for item in owner.request("GET", f"{project_path}/room-plugins")["items"]}
+        assert catalog[plugin]["agent_tool"] and not catalog["review-reminder"]["agent_tool"]
+        for op in ("install", "enable"):
+            owner.request("POST", plugin_path, {"action": op})
+        expect_error(editor, "POST", workspace, 403, "FORBIDDEN", plugin_grant)
+        owner.request("POST", workspace, {"action": "grant_plugin", "plugin_id": plugin, "user_id": editor_id})
+        editor.request("POST", workspace, plugin_grant)
+        key = claim(room_id, agent["id"], [])
+        tool(key, plugin_tool, 1, error=grpc.StatusCode.PERMISSION_DENIED)
+        owner_id = room["owner_id"]
+        owner.request("POST", workspace, {"action": "grant_plugin", "plugin_id": plugin, "user_id": owner_id})
+        finish(key)
+        key = claim(room_id, agent["id"], [plugin_tool])
+        assert tool(key, plugin_tool, 1)["document_stats"]["characters"] == len("Agent edit")
+        tool(key, plugin_tool, 2, {"room_id": shared_room}, grpc.StatusCode.INVALID_ARGUMENT)
+        tool(dict(key, lease_token="invalid"), plugin_tool, 3, error=grpc.StatusCode.FAILED_PRECONDITION)
+        owner.request("POST", plugin_path, {"action": "disable"})
+        tool(key, plugin_tool, 4, error=grpc.StatusCode.PERMISSION_DENIED)
+        owner.request("POST", plugin_path, {"action": "enable"})
+        owner.request("POST", workspace, {"action": "revoke_plugin", "plugin_id": plugin, "user_id": editor_id})
+        tool(key, plugin_tool, 5, error=grpc.StatusCode.PERMISSION_DENIED)
+        owner.request("POST", workspace, {"action": "grant_plugin", "plugin_id": plugin, "user_id": editor_id})
+        owner.request("POST", workspace, dict(plugin_grant, action="revoke_agent_tool"))
+        tool(key, plugin_tool, 6, error=grpc.StatusCode.PERMISSION_DENIED)
+        finish(key)
+        key = claim(shared_room, agent["id"], [recent, search])
+        tool(key, plugin_tool, 1, error=grpc.StatusCode.PERMISSION_DENIED)
+        finish(key)
     print("room Agent tools: PASS")
 
 

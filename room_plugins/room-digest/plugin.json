@@ -1,1 +1,1 @@
-{"id":"room-digest","name":"房间速览","version":"1.0.0","permission":"room.read"}
+{"id":"room-digest","name":"房间速览","version":"1.0.0","permission":"room.read","agent_tool":true}

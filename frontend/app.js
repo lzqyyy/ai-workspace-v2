@@ -759,9 +759,15 @@ async function openRoomWorkspace(conversation = null) {
     if (data.tool_agents?.length) {
       const tools = roomSection(root, 'Agent 房间工具委托');
       const scopes = [['doc.read', '读取共享文档'], ['change.propose', '提交变更审阅'], ['room.read', '查阅与搜索房间消息']];
+      const pluginScopes = new Map(callablePlugins.filter((plugin) => plugin.agent_tool)
+        .map((plugin) => [`plugin.${plugin.id}`, `调用${plugin.name}`]));
       for (const agent of data.tool_agents) {
         tools.append(roomElement('h4', agent.name));
-        for (const [scope, label] of scopes) {
+        const choices = new Map([...scopes, ...pluginScopes]);
+        for (const {scope} of agent.grants) {
+          if (scope.startsWith('plugin.') && !choices.has(scope)) choices.set(scope, `调用插件 ${scope.slice(7)}`);
+        }
+        for (const [scope, label] of choices) {
           const fields = {agent_id: agent.agent_id, scope};
           const grant = agent.grants.find((item) => item.scope === scope);
           if (!grant && !agent.can_grant) continue;
@@ -769,7 +775,7 @@ async function openRoomWorkspace(conversation = null) {
           const status = !grant ? '未授权' : !grant.active ? '已到期' :
             expires === null ? '长期有效' : `到期 ${new Date(expires).toLocaleString()}`;
           const row = roomElement('div', `${label} · ${status}`, 'settings-row');
-          if (edit && agent.can_grant) {
+          if (edit && agent.can_grant && (!scope.startsWith('plugin.') || pluginScopes.has(scope))) {
             const hours = roomElement('input', '');
             hours.type = 'number';
             hours.min = 1;

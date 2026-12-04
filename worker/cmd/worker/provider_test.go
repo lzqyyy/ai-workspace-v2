@@ -13,6 +13,14 @@ import (
 	pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
 )
 
+func TestRoomPluginToolNames(t *testing.T) {
+	const plugin = "room_plugin_pilot-digest"
+	definitions, allowed := roomToolDefinitions([]string{plugin, plugin, "room_plugin_", "room_plugin_invalid/id"})
+	if len(definitions) != 1 || len(allowed) != 1 || !allowed[plugin] {
+		t.Fatalf("wrong room plugin allowlist: %#v", allowed)
+	}
+}
+
 func TestStandalonePromptFollowsHistoryAndRoomToolsAreExplicit(t *testing.T) {
 	exec := &pb.GetExecutionContextResponse{
 		StandalonePrompt: "Separate run input",

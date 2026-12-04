@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.13.0
+  version: 1.14.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -1378,7 +1378,7 @@ components:
                   type: object
                   required: [scope, expires_at_unix_ms, active]
                   properties:
-                    scope: { type: string, enum: [doc.read, change.propose, room.read] }
+                    scope: { $ref: '#/components/schemas/RoomAgentToolScope' }
                     expires_at_unix_ms: { type: [integer, 'null'] }
                     active: { type: boolean }
         review_reminder_in_chat: { type: boolean }
@@ -1397,6 +1397,8 @@ components:
         invoke_doc_stats and invoke_room_digest invoke the respective built-in plugin using the same member checks.
         set_review_quiet_window takes quiet_seconds. authorize_review_agent takes enabled and requires the default Agent's owner.
         grant_agent_tool takes agent_id, scope and optional ttl_seconds. Omitting ttl_seconds grants until revoked.
+        The plugin scope requires an enabled, installed Agent-callable plugin and a member grant for the Agent owner.
+        Invocation also requires a member grant for the Run initiator, including when the initiator differs from the owner.
         revoke_agent_tool takes agent_id and scope. The Agent owner grants access. The owner or room manager can revoke it.
       properties:
         action:
@@ -1404,7 +1406,7 @@ components:
           enum: [invite, issue_invitation_code, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
         user_id: { type: string, format: uuid }
         agent_id: { type: string, format: uuid }
-        scope: { type: string, enum: [doc.read, change.propose, room.read] }
+        scope: { $ref: '#/components/schemas/RoomAgentToolScope' }
         ttl_seconds: { type: integer, minimum: 1, maximum: 31536000 }
         base_version: { type: integer, minimum: 0 }
         version: { type: integer, minimum: 1 }
@@ -1413,6 +1415,9 @@ components:
         plugin_id: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
         enabled: { type: boolean }
         quiet_seconds: { type: integer, minimum: 0, maximum: 86400 }
+    RoomAgentToolScope:
+      type: string
+      pattern: '^(doc\.read|change\.propose|room\.read|plugin\.[a-z][a-z0-9-]{0,51})$'
     RoomActionResult:
       type: object
       required: [ok]
@@ -1472,6 +1477,7 @@ components:
               version: { type: string }
               permission: { type: string, enum: [room.read, room.write] }
               handler: { type: string, enum: [doc-stats, room-digest, review-reminder] }
+              agent_tool: { type: boolean }
               installed: { type: boolean }
               enabled: { type: boolean }
     ProjectRoomInvitations:

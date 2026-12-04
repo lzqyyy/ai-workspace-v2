@@ -1785,7 +1785,7 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
             {"base_url", r.get(0, 5)}, {"secret_ref", r.get(0, 6)}, {"messages", messages},
             {"next_event_seq", std::stoll(next.get(0, 0))}, {"lease_expires_at_unix_ms", std::stoll(r.get(0, 8))},
             {"project_id", r.get(0, 11)}, {"agent_owner_id", r.get(0, 12)},
-            {"initiated_by_user_id", r.get(0, 13)}, {"room_tools", roomToolNames(s, r.get(0, 1), r.get(0, 0))},
+            {"initiated_by_user_id", r.get(0, 13)}, {"room_tools", roomToolNames(s, r.get(0, 1), r.get(0, 0), r.get(0, 13))},
             {"standalone_prompt", r.get(0, 15)}};
 }
 Json CoreService::heartbeat(const std::string& job_id, const std::string& run_id,

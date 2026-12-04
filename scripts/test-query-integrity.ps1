@@ -25,20 +25,7 @@ $agent = '00000000-0000-4000-8000-000000000201'
 $provider = '00000000-0000-4000-8000-000000000001'
 $trigger = "md5('query-integrity-message-1')::uuid"
 
-$cleanup = @"
-BEGIN;
-DELETE FROM runs WHERE conversation_id='$conversation';
-DELETE FROM audit_events WHERE resource_id IN ('$project','$conversation','$run');
-DELETE FROM messages WHERE conversation_id='$conversation';
-DELETE FROM conversations WHERE id='$conversation';
-DELETE FROM project_agents WHERE project_id='$project';
-DELETE FROM project_members WHERE project_id='$project';
-DELETE FROM projects WHERE id='$project';
-COMMIT;
-"@
-Invoke-Sql $cleanup | Out-Null
-
-$seed = @"
+$checks = @"
 BEGIN;
 INSERT INTO projects(id,name,status,created_by_user_id)
 VALUES ('$project','Query integrity fixture','active','$demoUser');
@@ -76,23 +63,32 @@ FROM generate_series(1,2000);
 ANALYZE messages;
 ANALYZE run_events;
 ANALYZE audit_events;
-COMMIT;
+DO `$`$
+DECLARE
+    plan JSON;
+BEGIN
+    EXECUTE 'EXPLAIN (FORMAT JSON) SELECT m.id FROM messages m WHERE m.conversation_id=''$conversation'' AND m.seq>1900 ORDER BY m.seq LIMIT 201'
+    INTO plan;
+    IF plan::text ~ '"Node Type"[[:space:]]*:[[:space:]]*"Seq Scan"' THEN
+        RAISE EXCEPTION 'message incremental query used Seq Scan: %', plan;
+    END IF;
+    EXECUTE 'EXPLAIN (FORMAT JSON) SELECT seq FROM run_events WHERE run_id=''$run'' AND seq>1900 ORDER BY seq LIMIT 200'
+    INTO plan;
+    IF plan::text ~ '"Node Type"[[:space:]]*:[[:space:]]*"Seq Scan"' THEN
+        RAISE EXCEPTION 'RunEvent incremental query used Seq Scan: %', plan;
+    END IF;
+    IF (SELECT count(*) FROM pg_indexes WHERE indexname IN
+        ('ix_messages_conversation_seq','ix_run_events_replay','ix_audit_resource','ix_projects_created_by_updated','ix_project_members_user')) <> 5 THEN
+        RAISE EXCEPTION 'one or more query indexes are missing';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname='ux_runs_one_active_per_conversation'
+                   AND indexdef LIKE '%UNIQUE INDEX%' AND indexdef LIKE '%status%') THEN
+        RAISE EXCEPTION 'single active Run unique index is missing';
+    END IF;
+END `$`$;
+ROLLBACK;
 "@
-Invoke-Sql $seed | Out-Null
-
-$messagePlan = Invoke-Sql "EXPLAIN (FORMAT JSON) SELECT m.id FROM messages m WHERE m.conversation_id='$conversation' AND m.seq>1900 ORDER BY m.seq LIMIT 201;"
-if ($messagePlan -match '"Node Type"\s*:\s*"Seq Scan"') { throw "message incremental query used Seq Scan: $messagePlan" }
-
-$runEventPlan = Invoke-Sql "EXPLAIN (FORMAT JSON) SELECT seq FROM run_events WHERE run_id='$run' AND seq>1900 ORDER BY seq LIMIT 200;"
-if ($runEventPlan -match '"Node Type"\s*:\s*"Seq Scan"') { throw "RunEvent incremental query used Seq Scan: $runEventPlan" }
-
-$indexes = Invoke-Sql "SELECT count(*) FROM pg_indexes WHERE indexname IN ('ix_messages_conversation_seq','ix_run_events_replay','ix_audit_resource','ix_projects_created_by_updated','ix_project_members_user');"
-if ([int]$indexes -ne 5) { throw "expected 5 query indexes, got $indexes" }
-
-$constraint = Invoke-Sql "SELECT count(*) FROM pg_indexes WHERE indexname='ux_runs_one_active_per_conversation' AND indexdef LIKE '%UNIQUE INDEX%' AND indexdef LIKE '%status%';"
-if ([int]$constraint -ne 1) { throw 'single active Run unique index is missing' }
-
-Invoke-Sql $cleanup | Out-Null
+Invoke-Sql $checks | Out-Null
 
 Write-Output (([ordered]@{
     status = 'PASS'

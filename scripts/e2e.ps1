@@ -27,24 +27,24 @@ if ($Docker) {
         if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Linux callback helper in Docker' }
 
         & docker run --rm --network $network -v "${root}:/src" -w /src `
-            -e BASE_URL=http://core:8080 -e DUPLICATE_HELPER=/src/build/duplicate-callback-linux -e GRPC_ADDR=core:50051 -e GRPC_WORKER_TOKEN `
+            -e BASE_URL=http://core:8080 -e WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 -e DUPLICATE_HELPER=/src/build/duplicate-callback-linux -e GRPC_ADDR=core:50051 -e GRPC_WORKER_TOKEN `
             python:3.12-slim python tests/e2e.py
         if ($LASTEXITCODE -ne 0) { throw 'Docker E2E failed' }
 
         & docker run --rm --network $network -v "${root}:/src" -w /src `
-            -e BASE_URL=http://core:8080 `
+            -e BASE_URL=http://core:8080 -e WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 `
             python:3.12-slim python tests/shared_conversation.py
         if ($LASTEXITCODE -ne 0) { throw 'Docker shared Conversation E2E failed' }
 
         & docker run --rm --network $network -v "${root}:/src" -w /src `
-            -e BASE_URL=http://core:8080 -e WORKSPACE_TEST_REMINDERS `
+            -e BASE_URL=http://core:8080 -e WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 -e WORKSPACE_TEST_REMINDERS `
             python:3.12-slim python tests/room_extensions.py
         if ($LASTEXITCODE -ne 0) { throw 'Docker room workspace E2E failed' }
 
         Invoke-Compose @('stop', 'worker')
         try {
             & docker run --rm --network $network -v "${root}:/src" -w /src `
-                -e BASE_URL=http://core:8080 `
+                -e BASE_URL=http://core:8080 -e WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 `
                 python:3.12-slim python tests/conversation_realtime.py
             if ($LASTEXITCODE -ne 0) { throw 'Docker Conversation realtime E2E failed' }
         }
@@ -132,7 +132,7 @@ COMMIT;
             if ($LASTEXITCODE -ne 0) { throw 'Docker Permission RPC E2E failed' }
 
             & docker run --rm --network $network -v "${root}:/src" -w /src `
-                -e BASE_URL=http://core:8080 `
+                -e BASE_URL=http://core:8080 -e WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 `
                 -e PROJECT_RUN_FIXTURE_PROJECT_ID=$fixtureProject `
                 -e PROJECT_RUN_FIXTURE_USER_ID=00000000-0000-4000-8000-000000000102 `
                 -e PROJECT_RUN_FIXTURE_AGENT_ID=00000000-0000-4000-8000-000000000201 `

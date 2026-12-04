@@ -1,5 +1,5 @@
 from __future__ import annotations
-import http.cookiejar, json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request, uuid
+import http.cookiejar, json, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 BASE=os.environ.get('BASE_URL','http://127.0.0.1:8080')
@@ -38,7 +38,15 @@ class Client:
         return events
 def login(client,username='demo',password='demo1234',origin=None):
     headers={'Origin':origin} if origin else None
-    result=client.request('POST','/api/v1/auth/login',{'username':username,'password':password},headers=headers)
+    body = {'username': username, 'password': password}
+    try:
+        result = client.request('POST', '/api/v1/auth/login', body, headers=headers)
+    except ApiFailure as error:
+        if error.code != 'RATE_LIMITED' or os.environ.get('WORKSPACE_E2E_WAIT_LOGIN_QUOTA') != '1':
+            raise
+        # Docker can reuse an IP across suites, and Core counts logins in wall-clock minutes.
+        time.sleep(60 - time.time() % 60 + 0.1)
+        result = client.request('POST', '/api/v1/auth/login', body, headers=headers)
     assert result['user']['username']==username
     assert 'token' not in result,'session token must never be exposed'
     return result['user']

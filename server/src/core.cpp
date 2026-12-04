@@ -235,6 +235,33 @@ Json audit_event_json(PgResult& r, int row)
             {"metadata", Json::parse(r.get(row, 8))}, {"created_at", r.get(row, 9)}};
 }
 
+const std::string audit_event_columns =
+    "ae.id::text,ae.actor_type,COALESCE(ae.actor_id,''),ae.action,ae.resource_type, "
+    "COALESCE(ae.resource_id,''),ae.result,ae.request_id, "
+    "jsonb_strip_nulls(jsonb_build_object("
+    "'attempted_action',ae.metadata_jsonb->'attempted_action',"
+    "'role',ae.metadata_jsonb->'role',"
+    "'agent_id',ae.metadata_jsonb->'agent_id',"
+    "'member_user_id',ae.metadata_jsonb->'member_user_id',"
+    "'proposal_id',ae.metadata_jsonb->'proposal_id',"
+    "'scope',ae.metadata_jsonb->'scope',"
+    "'plugin_id',ae.metadata_jsonb->'plugin_id',"
+    "'conversation_id',ae.metadata_jsonb->'conversation_id',"
+    "'source_run_id',ae.metadata_jsonb->'source_run_id',"
+    "'initiated_by_user_id',ae.metadata_jsonb->'initiated_by_user_id',"
+    "'removed_agent_count',ae.metadata_jsonb->'removed_agent_count',"
+    "'draft_revision',ae.metadata_jsonb->'draft_revision',"
+    "'from_draft_revision',ae.metadata_jsonb->'from_draft_revision',"
+    "'version',ae.metadata_jsonb->'version'))::text, "
+    "to_char(ae.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') ";
+
+Json audit_items(PgResult& rows)
+{
+    Json items = Json::array();
+    for (int row = 0; row < rows.rows(); ++row) items.push_back(audit_event_json(rows, row));
+    return items;
+}
+
 void require_project_role_value(const std::string& role)
 {
     if (role != "owner" && role != "editor" && role != "viewer")
@@ -653,24 +680,7 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
     auto s = db_.session();
     requireProjectRole(s, project_id, user_id, false, "audit.read", request_id);
     auto r = s.query(
-        "SELECT ae.id::text,ae.actor_type,COALESCE(ae.actor_id,''),ae.action,ae.resource_type, "
-        "COALESCE(ae.resource_id,''),ae.result,ae.request_id, "
-        "jsonb_strip_nulls(jsonb_build_object("
-        "'attempted_action',ae.metadata_jsonb->'attempted_action',"
-        "'role',ae.metadata_jsonb->'role',"
-        "'agent_id',ae.metadata_jsonb->'agent_id',"
-        "'member_user_id',ae.metadata_jsonb->'member_user_id',"
-        "'proposal_id',ae.metadata_jsonb->'proposal_id',"
-        "'scope',ae.metadata_jsonb->'scope',"
-        "'plugin_id',ae.metadata_jsonb->'plugin_id',"
-        "'conversation_id',ae.metadata_jsonb->'conversation_id',"
-        "'source_run_id',ae.metadata_jsonb->'source_run_id',"
-        "'initiated_by_user_id',ae.metadata_jsonb->'initiated_by_user_id',"
-        "'removed_agent_count',ae.metadata_jsonb->'removed_agent_count',"
-        "'draft_revision',ae.metadata_jsonb->'draft_revision',"
-        "'from_draft_revision',ae.metadata_jsonb->'from_draft_revision',"
-        "'version',ae.metadata_jsonb->'version'))::text, "
-        "to_char(ae.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') "
+        "SELECT " + audit_event_columns +
         "FROM audit_events ae WHERE "
         "(ae.resource_type='project' AND ae.resource_id=$1::text) OR "
         "(ae.resource_type='conversation' AND EXISTS (SELECT 1 FROM conversations c "
@@ -681,9 +691,44 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
         "WHERE g.id::text=ae.resource_id AND g.project_id=$1::uuid)) "
         "ORDER BY ae.created_at DESC,ae.id DESC LIMIT $2::int",
         {project_id, std::to_string(limit), user_id});
-    Json items = Json::array();
-    for (int row = 0; row < r.rows(); ++row) items.push_back(audit_event_json(r, row));
-    return {{"items", items}};
+    return {{"items", audit_items(r)}};
+}
+
+Json CoreService::listRoomAuditEvents(const std::string& user_id, const std::string& conversation_id, int limit,
+                                     const std::string& request_id)
+{
+    require_uuid(conversation_id, "conversation_id");
+    if (limit < 1 || limit > 100)
+        throw ServiceError(400, "VALIDATION_FAILED", "limit must be between 1 and 100");
+    auto s = db_.session();
+    s.begin();
+    try {
+        s.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        s.query("SET LOCAL statement_timeout='5s'");
+        const auto room = s.query("SELECT project_id::text FROM conversations WHERE id=$1", {conversation_id});
+        if (room.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+        requireRoomRole(s, room.get(0, 0), conversation_id, user_id, false, "audit.read", request_id);
+        const std::string room_scope =
+            "((ae.resource_type='conversation' AND ae.resource_id=$1::uuid::text) OR "
+            "(ae.resource_type='run' AND ae.resource_id IN (SELECT id::text FROM runs WHERE conversation_id=$1::uuid)))";
+        auto rows = s.query("SELECT " + audit_event_columns + "FROM audit_events ae WHERE " + room_scope +
+                            " ORDER BY ae.created_at DESC,ae.id DESC LIMIT $2::int", {conversation_id, std::to_string(limit)});
+        // ponytail: this on-demand global scan has a statement timeout. Use a verified checkpoint if chain size outgrows it.
+        auto chain = s.query(
+            "SELECT d.reason,ae.id::text FROM audit_chain_diagnostics() d "
+            "LEFT JOIN audit_events ae ON ae.id=d.event_id AND " + room_scope, {conversation_id});
+        if (chain.rows() != 1) throw ServiceError(500, "INTERNAL", "audit diagnosis is unavailable", true);
+        auto result = Json{{"items", audit_items(rows)}, {"chain", {
+            {"scope", "global"}, {"ok", chain.is_null(0, 0)},
+            {"reason", chain.is_null(0, 0) ? Json(nullptr) : Json(chain.get(0, 0))},
+            {"break_at_event_id", chain.is_null(0, 1) ? Json(nullptr) : Json(chain.get(0, 1))}
+        }}};
+        s.commit();
+        return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
 }
 
 Json CoreService::addProjectMember(const std::string& user_id, const std::string& project_id, const Json& body,

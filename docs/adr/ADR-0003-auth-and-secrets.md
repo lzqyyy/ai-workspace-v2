@@ -15,6 +15,8 @@
 - 普通日志和审计仅记录资源 ID、request_id、错误码和结果，不记录消息正文、Authorization 或密钥。
 - 登录按 Core 直连 IP 每自然分钟 8 次，已认证 HTTP 写入按用户每自然分钟 240 次，计数由 Core 实例共享。Run 和 Conversation SSE 共用单 Core 200 个连接名额，拒绝时使用既有 `429 RATE_LIMITED`。
 - 迁移 015 为已有脱敏审计建立基线，并在每次追加时更新 PostgreSQL 链头。运维可用 `SELECT verify_audit_chain();` 检查记录、顺序和链头。项目审计查询沿用私密房间过滤。
+- REST 1.11.0 与迁移 019 增加房间审计诊断。Project Owner 还须满足房间访问权限。房间与 Run 审计沿用项目接口的脱敏字段。结果标明校验覆盖全局链，失败原因可见，断点 ID 仅在定位到当前房间的留存记录时返回。数据库运维可用 `SELECT * FROM audit_chain_diagnostics();` 查看内部断点序号。接口按调用者每分钟限八次，诊断 SQL 上限五秒。
+- GitHub CI 对 push 和 pull request 执行 Docker 回归及已跟踪文件的常见凭据模式检查。工作流使用只读仓库权限，测试 Worker 令牌由既有初始化脚本生成。
 
 ## 影响
 

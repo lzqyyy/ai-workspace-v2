@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.10.0
+  version: 1.11.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -189,6 +189,34 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/conversations/{conversation_id}/audit-events:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [Conversations]
+      operationId: listRoomAuditEvents
+      summary: Read room audit events and global chain integrity
+      description: Project Owner with room access only. Integrity covers the entire chain. The breakpoint event ID is returned only when that event belongs to this room.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Redacted room audit events and chain diagnosis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomAudit' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429':
+          description: Audit check rate exceeded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/InternalError' }
   /api/v1/projects/{project_id}/members:
     parameters:
@@ -1014,6 +1042,25 @@ components:
           additionalProperties: true
           description: Allowlisted operational metadata only.
         created_at: { type: string, format: date-time }
+    RoomAudit:
+      type: object
+      required: [items, chain]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEvent' }
+        chain:
+          type: object
+          required: [scope, ok, reason, break_at_event_id]
+          properties:
+            scope: { type: string, const: global }
+            ok: { type: boolean }
+            reason:
+              type: [string, 'null']
+              enum: [null, sequence_gap, hash_mismatch, head_missing, tail_missing, head_mismatch]
+            break_at_event_id:
+              type: [string, 'null']
+              description: First retained audit record at the break if visible in this room, otherwise null.
     ProjectAgent:
       type: object
       description: Project Agent ownership remains on Agent.owner_id; this mapping grants Project use without transfer.

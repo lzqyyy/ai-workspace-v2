@@ -37,6 +37,8 @@ public:
     Json listProjectMembers(const std::string& user_id, const std::string& project_id, const std::string& request_id);
     Json listProjectAuditEvents(const std::string& user_id, const std::string& project_id, int limit,
                                 const std::string& request_id);
+    Json listRoomAuditEvents(const std::string& user_id, const std::string& conversation_id, int limit,
+                                const std::string& request_id);
     Json addProjectMember(const std::string& user_id, const std::string& project_id, const Json& body,
                           const std::string& request_id);
     Json updateProjectMember(const std::string& user_id, const std::string& project_id,

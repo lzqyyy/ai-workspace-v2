@@ -30,7 +30,7 @@ def main():
         return client.request("POST", workspace, {"action": name, **fields})
 
     assert [item["id"] for item in editor.request("GET", conversations)["items"]] == [shared["id"]]
-    for path in (workspace, f"{room}/messages", f"{room}/events"):
+    for path in (workspace, f"{room}/messages", f"{room}/events", f"{room}/audit-events"):
         expect_error(editor, "GET", path, 403, "FORBIDDEN")
     action(owner, "invite", user_id=editor_user["id"])
     invites = editor.request("GET", f"{project_url}/room-invitations")["items"]
@@ -46,6 +46,17 @@ def main():
             break
         time.sleep(0.5)
     assert run["status"] == "succeeded", run
+    expect_error(editor, "GET", f"{room}/audit-events", 403, "FORBIDDEN")
+    audit = owner.request("GET", f"{room}/audit-events")
+    assert audit["chain"] == {"scope": "global", "ok": True, "reason": None, "break_at_event_id": None}
+    assert {row["resource_id"] for row in audit["items"]} == {private["id"], run_id}
+    assert "private message" not in str(audit)
+    assert len(owner.request("GET", f"{room}/audit-events?limit=1")["items"]) == 1
+    expect_error(owner, "GET", f"{room}/audit-events?limit=101", 400, "VALIDATION_FAILED")
+    editor_private = editor.request("POST", conversations, {
+        "agent_id": agent["id"], "title": "Editor private audit", "visibility": "invited",
+    })
+    expect_error(owner, "GET", f"/api/v1/conversations/{editor_private['id']}/audit-events", 403, "FORBIDDEN")
 
     action(owner, "save_document", base_version=0, content="Original")
     expect_error(editor, "POST", workspace, 409, "CONFLICT",

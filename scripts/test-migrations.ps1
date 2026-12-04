@@ -64,6 +64,9 @@ try {
     Invoke-Compose @('up', '-d', '--wait', 'core')
     $after = Assert-Schema
     if ($before.migrations -ne $after.migrations) { throw "migration count changed after restart: $($before.migrations) -> $($after.migrations)" }
+    Get-Content -LiteralPath (Join-Path $root 'tests/audit_chain.sql') -Raw |
+        & docker @composeArgs exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1'
+    if ($LASTEXITCODE -ne 0) { throw 'Audit chain integrity check failed' }
     Write-Output (($before + @{restart_replay='PASS'; status='PASS'}) | ConvertTo-Json -Compress)
 }
 finally { Pop-Location }

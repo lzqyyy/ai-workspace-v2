@@ -240,6 +240,16 @@ void Api::registerRoutes()
         });
     }, {Get});
 
+    app.registerHandler("/api/v1/conversations/{1}/audit-events", [this](const HttpRequestPtr& req,
+                                                                         std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                         const std::string& conversationId) {
+        run_json(req, cb, true, [this, req, conversationId](const AuthSession& s, const std::string& rid) {
+            const auto limit = static_cast<int>(integer_query_param(req, "limit", 50, 1, 100));
+            service_.checkRequestRate("audit.read:" + s.user_id, 8);
+            return service_.listRoomAuditEvents(s.user_id, conversationId, limit, rid);
+        });
+    }, {Get});
+
     app.registerHandler("/api/v1/projects/{1}/members", [this](const HttpRequestPtr& req,
                                                                std::function<void(const HttpResponsePtr&)>&& cb,
                                                                const std::string& projectId) {

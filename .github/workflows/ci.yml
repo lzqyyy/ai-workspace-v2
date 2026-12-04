@@ -1,0 +1,42 @@
+name: MVP CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check tracked files for credentials
+        shell: bash
+        run: |
+          pattern='-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|(^|[^[:alnum:]_])(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|(AKIA|ASIA)[A-Z0-9]{16})'
+          assignment="(api[_-]?key|secret|password)[[:space:]]*[:=][[:space:]]*['\"][A-Za-z0-9]{16,}['\"]"
+          if matches=$(git grep -I -l -i -E -e "$pattern" -e "$assignment"); then
+            printf 'Potential credentials in tracked files:\n%s\n' "$matches"
+            exit 1
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then exit "$status"; fi
+          fi
+
+      - name: Build and start the Docker stack
+        shell: pwsh
+        run: ./scripts/setup-dev.ps1 -Up
+
+      - name: Run Docker regression tests
+        shell: pwsh
+        run: ./scripts/test.ps1 -Docker
+
+      - name: Stop the Docker stack
+        if: always()
+        run: docker compose -f deploy/docker-compose.yml down

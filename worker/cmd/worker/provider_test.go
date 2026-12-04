@@ -2,12 +2,79 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
 )
+
+type providerRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f providerRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestOpenAIProviderReturnsRoomToolResultToModel(t *testing.T) {
+	const read = "read_room_document"
+	const document = `{"version":1,"content":"Room document"}`
+	requests := 0
+	transport := providerRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		var request struct {
+			Messages []providerMessage `json:"messages"`
+			Tools    []struct {
+				Function struct{ Name string } `json:"function"`
+			} `json:"tools"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		if len(request.Tools) != 1 || request.Tools[0].Function.Name != read {
+			t.Errorf("wrong tool list: %#v", request.Tools)
+		}
+		requests++
+		switch requests {
+		case 1:
+			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_room_document","arguments":"{"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+		case 2:
+			last := request.Messages[len(request.Messages)-1]
+			if last.Role != "tool" || last.ToolCallID != "call_1" || last.Content != document {
+				t.Errorf("wrong tool result: %#v", last)
+			}
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Read it.\"}}]}\n\ndata: [DONE]\n\n")
+		default:
+			t.Error("unexpected model request")
+			w.WriteHeader(400)
+		}
+		return w.Result(), nil
+	})
+
+	p := &openAIProvider{client: &http.Client{Transport: transport}, baseURL: "https://model.test", callTool: func(_ context.Context, name, args string, index int32) (string, error) {
+		if name != read || args != "{}" || index != 1 {
+			t.Fatalf("wrong tool call: %s, %s, %d", name, args, index)
+		}
+		return document, nil
+	}}
+	var reply strings.Builder
+	_, err := p.Stream(context.Background(), &pb.GetExecutionContextResponse{RoomTools: []string{read}}, func(delta string) error {
+		reply.WriteString(delta)
+		return nil
+	})
+	if err != nil || reply.String() != "Read it." {
+		t.Fatalf("unexpected reply %q: %v", reply.String(), err)
+	}
+}
 
 func TestMockProviderStreamsAndPreservesPrompt(t *testing.T) {
 	exec := &pb.GetExecutionContextResponse{Messages: []*pb.ConversationMessage{{Role: "user", Content: "hello"}}}

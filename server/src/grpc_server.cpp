@@ -117,6 +117,17 @@ public:
 class ContextServiceImpl final : public WorkerService<aiworkspace::v1::ContextService::Service> {
 public:
     using WorkerService::WorkerService;
+    grpc::Status CallRoomTool(grpc::ServerContext* context, const aiworkspace::v1::CallRoomToolRequest* request,
+                              aiworkspace::v1::CallRoomToolResponse* response) override {
+        if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
+        try {
+            auto result = service_.callRoomTool(request->job_id(), request->run_id(), request->lease_token(),
+                request->name(), request->arguments_json(), request->call_index(), rid(request->meta()));
+            response->set_result_json(result.dump());
+            return grpc::Status::OK;
+        } catch (const ServiceError& e) { return to_status(e); }
+        catch (...) { return {grpc::StatusCode::INTERNAL, "INTERNAL: unexpected error"}; }
+    }
     grpc::Status GetExecutionContext(grpc::ServerContext* context, const aiworkspace::v1::GetExecutionContextRequest* request, aiworkspace::v1::GetExecutionContextResponse* response) override {
         if (!authenticated(*context)) return {grpc::StatusCode::UNAUTHENTICATED, "worker authentication required"};
         try {
@@ -129,6 +140,7 @@ public:
             response->set_lease_expires_at_unix_ms(result.value("lease_expires_at_unix_ms", 0LL));
             response->set_project_id(result.value("project_id", "")); response->set_agent_owner_id(result.value("agent_owner_id", ""));
             response->set_initiated_by_user_id(result.value("initiated_by_user_id", ""));
+            for (const auto& tool : result["room_tools"]) response->add_room_tools(tool.get<std::string>());
             for (const auto& item : result["messages"]) {
                 auto* message = response->add_messages();
                 message->set_message_id(item.value("message_id", "")); message->set_role(item.value("role", ""));

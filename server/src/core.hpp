@@ -87,6 +87,8 @@ public:
     Json claimNextJob(const std::string& worker_id, const std::string& request_id);
     Json getExecutionContext(const std::string& job_id, const std::string& run_id,
                              const std::string& lease_token, const std::string& request_id);
+    Json callRoomTool(const std::string& job_id, const std::string& run_id, const std::string& lease_token,
+                      const std::string& name, const std::string& arguments, int index, const std::string& request_id);
     Json heartbeat(const std::string& job_id, const std::string& run_id,
                    const std::string& lease_token, int lease_seconds, const std::string& request_id);
     Json appendEvent(const std::string& job_id, const std::string& run_id, const std::string& lease_token,
@@ -100,6 +102,7 @@ public:
                                                   const std::string& action);
 
 private:
+    Json roomToolNames(PgSession& session, const std::string& conversation_id, const std::string& agent_id);
     void audit(PgSession& session, const std::string& actor_type, const std::string& actor_id,
                const std::string& action, const std::string& resource_type, const std::string& resource_id,
                const std::string& result, const std::string& request_id,

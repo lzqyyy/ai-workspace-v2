@@ -156,6 +156,31 @@ func (w *worker) execute(parent context.Context, job *pb.JobLease) error {
 	if err != nil {
 		return w.finish(job, "failed", errorCode(err), "", "")
 	}
+	if model, ok := provider.(*openAIProvider); ok {
+		model.callTool = func(ctx context.Context, name, arguments string, index int32) (string, error) {
+			callCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+			defer stop()
+			result, err := w.ctxsvc.CallRoomTool(callCtx, &pb.CallRoomToolRequest{
+				Meta: meta(), JobId: job.JobId, RunId: job.RunId, LeaseToken: job.LeaseToken,
+				Name: name, ArgumentsJson: arguments, CallIndex: index,
+			})
+			switch status.Code(err) {
+			case codes.OK:
+				return result.ResultJson, nil
+			case codes.PermissionDenied:
+				return `{"error":"Tool authorization is no longer available"}`, nil
+			case codes.InvalidArgument:
+				return `{"error":"Invalid tool arguments"}`, nil
+			case codes.FailedPrecondition:
+				if strings.Contains(err.Error(), "RUN_CANCELLED") || strings.Contains(err.Error(), "JOB_LEASE_INVALID") {
+					return "", errStreamCancelled
+				}
+				return `{"error":"Tool call conflicts with the current document or a prior call"}`, nil
+			default:
+				return "", err
+			}
+		}
+	}
 	seq := execution.NextEventSeq
 	var content strings.Builder
 	modelCtx, modelCancel := context.WithTimeout(ctx, w.cfg.modelTimeout)

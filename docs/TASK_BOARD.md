@@ -8,6 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | REVIEW | [验收交接](handoffs/room-agent-tools.md) |
 | G00 独立仓与目录骨架 | COORD | DONE | 独立 Git 仓、CMake、目录与 README |
 | G01 冻结契约 | COORD | DONE | OpenAPI 3.1、Proto、SSE、错误码、ADR |
 | G02 数据库 ER 与迁移 | CORE | DONE | ER 图、只增幂等迁移、空库自动初始化 |

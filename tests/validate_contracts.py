@@ -61,6 +61,7 @@ EXPECTED_RPCS = {
     "Heartbeat",
     "UpdateJobStatus",
     "GetExecutionContext",
+    "CallRoomTool",
     "AppendEvent",
     "CheckPermission",
 }
@@ -78,7 +79,7 @@ def main() -> int:
     source = OPENAPI.read_text(encoding="utf-8")
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.8.0"
+    assert api["info"]["version"] == "1.9.0"
     for ref in set(re.findall(r"#/components/[\w/]+", source)):
         target = api
         for key in ref[2:].split("/"):
@@ -178,7 +179,7 @@ def main() -> int:
     )
 
     proto = PROTO.read_text(encoding="utf-8")
-    assert "Contract version: 1.3.0" in proto
+    assert "Contract version: 1.4.0" in proto
     assert 'package aiworkspace.v1;' in proto
     rpcs = set(re.findall(r"\brpc\s+(\w+)\s*\(", proto))
     assert rpcs == EXPECTED_RPCS, f"RPC mismatch: {sorted(rpcs)}"

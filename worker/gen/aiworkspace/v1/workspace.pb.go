@@ -942,6 +942,7 @@ type GetExecutionContextResponse struct {
 	ProjectId            string                 `protobuf:"bytes,13,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	AgentOwnerId         string                 `protobuf:"bytes,14,opt,name=agent_owner_id,json=agentOwnerId,proto3" json:"agent_owner_id,omitempty"`
 	InitiatedByUserId    string                 `protobuf:"bytes,15,opt,name=initiated_by_user_id,json=initiatedByUserId,proto3" json:"initiated_by_user_id,omitempty"`
+	RoomTools            []string               `protobuf:"bytes,16,rep,name=room_tools,json=roomTools,proto3" json:"room_tools,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1081,6 +1082,153 @@ func (x *GetExecutionContextResponse) GetInitiatedByUserId() string {
 	return ""
 }
 
+func (x *GetExecutionContextResponse) GetRoomTools() []string {
+	if x != nil {
+		return x.RoomTools
+	}
+	return nil
+}
+
+type CallRoomToolRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Meta       *RequestMeta           `protobuf:"bytes,1,opt,name=meta,proto3" json:"meta,omitempty"`
+	JobId      string                 `protobuf:"bytes,2,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	RunId      string                 `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	LeaseToken string                 `protobuf:"bytes,4,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
+	Name       string                 `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
+	// JSON object. read_room_document takes {}. propose_room_document_change
+	// takes {base_version: integer, content: string}.
+	ArgumentsJson string `protobuf:"bytes,6,opt,name=arguments_json,json=argumentsJson,proto3" json:"arguments_json,omitempty"`
+	// Sequential tool call number within the model loop, from 1 through 8.
+	CallIndex     int32 `protobuf:"varint,7,opt,name=call_index,json=callIndex,proto3" json:"call_index,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallRoomToolRequest) Reset() {
+	*x = CallRoomToolRequest{}
+	mi := &file_workspace_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallRoomToolRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallRoomToolRequest) ProtoMessage() {}
+
+func (x *CallRoomToolRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallRoomToolRequest.ProtoReflect.Descriptor instead.
+func (*CallRoomToolRequest) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CallRoomToolRequest) GetMeta() *RequestMeta {
+	if x != nil {
+		return x.Meta
+	}
+	return nil
+}
+
+func (x *CallRoomToolRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *CallRoomToolRequest) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *CallRoomToolRequest) GetLeaseToken() string {
+	if x != nil {
+		return x.LeaseToken
+	}
+	return ""
+}
+
+func (x *CallRoomToolRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CallRoomToolRequest) GetArgumentsJson() string {
+	if x != nil {
+		return x.ArgumentsJson
+	}
+	return ""
+}
+
+func (x *CallRoomToolRequest) GetCallIndex() int32 {
+	if x != nil {
+		return x.CallIndex
+	}
+	return 0
+}
+
+type CallRoomToolResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Read returns {version, content}. Propose returns {proposal_id, status}.
+	ResultJson    string `protobuf:"bytes,1,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CallRoomToolResponse) Reset() {
+	*x = CallRoomToolResponse{}
+	mi := &file_workspace_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CallRoomToolResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CallRoomToolResponse) ProtoMessage() {}
+
+func (x *CallRoomToolResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CallRoomToolResponse.ProtoReflect.Descriptor instead.
+func (*CallRoomToolResponse) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CallRoomToolResponse) GetResultJson() string {
+	if x != nil {
+		return x.ResultJson
+	}
+	return ""
+}
+
 type AppendEventRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Meta          *RequestMeta           `protobuf:"bytes,1,opt,name=meta,proto3" json:"meta,omitempty"`
@@ -1096,7 +1244,7 @@ type AppendEventRequest struct {
 
 func (x *AppendEventRequest) Reset() {
 	*x = AppendEventRequest{}
-	mi := &file_workspace_proto_msgTypes[11]
+	mi := &file_workspace_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1108,7 +1256,7 @@ func (x *AppendEventRequest) String() string {
 func (*AppendEventRequest) ProtoMessage() {}
 
 func (x *AppendEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_proto_msgTypes[11]
+	mi := &file_workspace_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1121,7 +1269,7 @@ func (x *AppendEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendEventRequest.ProtoReflect.Descriptor instead.
 func (*AppendEventRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_proto_rawDescGZIP(), []int{11}
+	return file_workspace_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AppendEventRequest) GetMeta() *RequestMeta {
@@ -1185,7 +1333,7 @@ type AppendEventResponse struct {
 
 func (x *AppendEventResponse) Reset() {
 	*x = AppendEventResponse{}
-	mi := &file_workspace_proto_msgTypes[12]
+	mi := &file_workspace_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1197,7 +1345,7 @@ func (x *AppendEventResponse) String() string {
 func (*AppendEventResponse) ProtoMessage() {}
 
 func (x *AppendEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_proto_msgTypes[12]
+	mi := &file_workspace_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1210,7 +1358,7 @@ func (x *AppendEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendEventResponse.ProtoReflect.Descriptor instead.
 func (*AppendEventResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_proto_rawDescGZIP(), []int{12}
+	return file_workspace_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AppendEventResponse) GetAccepted() bool {
@@ -1255,7 +1403,7 @@ type CheckPermissionRequest struct {
 
 func (x *CheckPermissionRequest) Reset() {
 	*x = CheckPermissionRequest{}
-	mi := &file_workspace_proto_msgTypes[13]
+	mi := &file_workspace_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1267,7 +1415,7 @@ func (x *CheckPermissionRequest) String() string {
 func (*CheckPermissionRequest) ProtoMessage() {}
 
 func (x *CheckPermissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_proto_msgTypes[13]
+	mi := &file_workspace_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1280,7 +1428,7 @@ func (x *CheckPermissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckPermissionRequest.ProtoReflect.Descriptor instead.
 func (*CheckPermissionRequest) Descriptor() ([]byte, []int) {
-	return file_workspace_proto_rawDescGZIP(), []int{13}
+	return file_workspace_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CheckPermissionRequest) GetMeta() *RequestMeta {
@@ -1335,7 +1483,7 @@ type CheckPermissionResponse struct {
 
 func (x *CheckPermissionResponse) Reset() {
 	*x = CheckPermissionResponse{}
-	mi := &file_workspace_proto_msgTypes[14]
+	mi := &file_workspace_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1347,7 +1495,7 @@ func (x *CheckPermissionResponse) String() string {
 func (*CheckPermissionResponse) ProtoMessage() {}
 
 func (x *CheckPermissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_workspace_proto_msgTypes[14]
+	mi := &file_workspace_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1360,7 +1508,7 @@ func (x *CheckPermissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckPermissionResponse.ProtoReflect.Descriptor instead.
 func (*CheckPermissionResponse) Descriptor() ([]byte, []int) {
-	return file_workspace_proto_rawDescGZIP(), []int{14}
+	return file_workspace_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CheckPermissionResponse) GetAllowed() bool {
@@ -1450,7 +1598,7 @@ const file_workspace_proto_rawDesc = "" +
 	"\vsender_type\x18\x03 \x01(\tR\n" +
 	"senderType\x12\x18\n" +
 	"\acontent\x18\x04 \x01(\tR\acontent\x12\x10\n" +
-	"\x03seq\x18\x05 \x01(\x03R\x03seq\"\xc7\x04\n" +
+	"\x03seq\x18\x05 \x01(\x03R\x03seq\"\xe6\x04\n" +
 	"\x1bGetExecutionContextResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x19\n" +
@@ -1470,7 +1618,22 @@ const file_workspace_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\r \x01(\tR\tprojectId\x12$\n" +
 	"\x0eagent_owner_id\x18\x0e \x01(\tR\fagentOwnerId\x12/\n" +
-	"\x14initiated_by_user_id\x18\x0f \x01(\tR\x11initiatedByUserId\"\xf3\x01\n" +
+	"\x14initiated_by_user_id\x18\x0f \x01(\tR\x11initiatedByUserId\x12\x1d\n" +
+	"\n" +
+	"room_tools\x18\x10 \x03(\tR\troomTools\"\xef\x01\n" +
+	"\x13CallRoomToolRequest\x12/\n" +
+	"\x04meta\x18\x01 \x01(\v2\x1b.aiworkspace.v1.RequestMetaR\x04meta\x12\x15\n" +
+	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x15\n" +
+	"\x06run_id\x18\x03 \x01(\tR\x05runId\x12\x1f\n" +
+	"\vlease_token\x18\x04 \x01(\tR\n" +
+	"leaseToken\x12\x12\n" +
+	"\x04name\x18\x05 \x01(\tR\x04name\x12%\n" +
+	"\x0earguments_json\x18\x06 \x01(\tR\rargumentsJson\x12\x1d\n" +
+	"\n" +
+	"call_index\x18\a \x01(\x05R\tcallIndex\"7\n" +
+	"\x14CallRoomToolResponse\x12\x1f\n" +
+	"\vresult_json\x18\x01 \x01(\tR\n" +
+	"resultJson\"\xf3\x01\n" +
 	"\x12AppendEventRequest\x12/\n" +
 	"\x04meta\x18\x01 \x01(\v2\x1b.aiworkspace.v1.RequestMetaR\x04meta\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x15\n" +
@@ -1522,9 +1685,10 @@ const file_workspace_proto_rawDesc = "" +
 	"JobService\x12Y\n" +
 	"\fClaimNextJob\x12#.aiworkspace.v1.ClaimNextJobRequest\x1a$.aiworkspace.v1.ClaimNextJobResponse\x12P\n" +
 	"\tHeartbeat\x12 .aiworkspace.v1.HeartbeatRequest\x1a!.aiworkspace.v1.HeartbeatResponse\x12b\n" +
-	"\x0fUpdateJobStatus\x12&.aiworkspace.v1.UpdateJobStatusRequest\x1a'.aiworkspace.v1.UpdateJobStatusResponse2\x80\x01\n" +
+	"\x0fUpdateJobStatus\x12&.aiworkspace.v1.UpdateJobStatusRequest\x1a'.aiworkspace.v1.UpdateJobStatusResponse2\xdb\x01\n" +
 	"\x0eContextService\x12n\n" +
-	"\x13GetExecutionContext\x12*.aiworkspace.v1.GetExecutionContextRequest\x1a+.aiworkspace.v1.GetExecutionContextResponse2i\n" +
+	"\x13GetExecutionContext\x12*.aiworkspace.v1.GetExecutionContextRequest\x1a+.aiworkspace.v1.GetExecutionContextResponse\x12Y\n" +
+	"\fCallRoomTool\x12#.aiworkspace.v1.CallRoomToolRequest\x1a$.aiworkspace.v1.CallRoomToolResponse2i\n" +
 	"\x0fRunEventService\x12V\n" +
 	"\vAppendEvent\x12\".aiworkspace.v1.AppendEventRequest\x1a#.aiworkspace.v1.AppendEventResponse2w\n" +
 	"\x11PermissionService\x12b\n" +
@@ -1544,7 +1708,7 @@ func file_workspace_proto_rawDescGZIP() []byte {
 }
 
 var file_workspace_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_workspace_proto_goTypes = []any{
 	(JobStatus)(0),                      // 0: aiworkspace.v1.JobStatus
 	(RunStatus)(0),                      // 1: aiworkspace.v1.RunStatus
@@ -1560,10 +1724,12 @@ var file_workspace_proto_goTypes = []any{
 	(*GetExecutionContextRequest)(nil),  // 11: aiworkspace.v1.GetExecutionContextRequest
 	(*ConversationMessage)(nil),         // 12: aiworkspace.v1.ConversationMessage
 	(*GetExecutionContextResponse)(nil), // 13: aiworkspace.v1.GetExecutionContextResponse
-	(*AppendEventRequest)(nil),          // 14: aiworkspace.v1.AppendEventRequest
-	(*AppendEventResponse)(nil),         // 15: aiworkspace.v1.AppendEventResponse
-	(*CheckPermissionRequest)(nil),      // 16: aiworkspace.v1.CheckPermissionRequest
-	(*CheckPermissionResponse)(nil),     // 17: aiworkspace.v1.CheckPermissionResponse
+	(*CallRoomToolRequest)(nil),         // 14: aiworkspace.v1.CallRoomToolRequest
+	(*CallRoomToolResponse)(nil),        // 15: aiworkspace.v1.CallRoomToolResponse
+	(*AppendEventRequest)(nil),          // 16: aiworkspace.v1.AppendEventRequest
+	(*AppendEventResponse)(nil),         // 17: aiworkspace.v1.AppendEventResponse
+	(*CheckPermissionRequest)(nil),      // 18: aiworkspace.v1.CheckPermissionRequest
+	(*CheckPermissionResponse)(nil),     // 19: aiworkspace.v1.CheckPermissionResponse
 }
 var file_workspace_proto_depIdxs = []int32{
 	0,  // 0: aiworkspace.v1.JobLease.status:type_name -> aiworkspace.v1.JobStatus
@@ -1576,26 +1742,29 @@ var file_workspace_proto_depIdxs = []int32{
 	1,  // 7: aiworkspace.v1.UpdateJobStatusResponse.run_status:type_name -> aiworkspace.v1.RunStatus
 	3,  // 8: aiworkspace.v1.GetExecutionContextRequest.meta:type_name -> aiworkspace.v1.RequestMeta
 	12, // 9: aiworkspace.v1.GetExecutionContextResponse.messages:type_name -> aiworkspace.v1.ConversationMessage
-	3,  // 10: aiworkspace.v1.AppendEventRequest.meta:type_name -> aiworkspace.v1.RequestMeta
-	3,  // 11: aiworkspace.v1.CheckPermissionRequest.meta:type_name -> aiworkspace.v1.RequestMeta
-	2,  // 12: aiworkspace.v1.CheckPermissionRequest.resource_type:type_name -> aiworkspace.v1.ResourceType
-	5,  // 13: aiworkspace.v1.JobService.ClaimNextJob:input_type -> aiworkspace.v1.ClaimNextJobRequest
-	7,  // 14: aiworkspace.v1.JobService.Heartbeat:input_type -> aiworkspace.v1.HeartbeatRequest
-	9,  // 15: aiworkspace.v1.JobService.UpdateJobStatus:input_type -> aiworkspace.v1.UpdateJobStatusRequest
-	11, // 16: aiworkspace.v1.ContextService.GetExecutionContext:input_type -> aiworkspace.v1.GetExecutionContextRequest
-	14, // 17: aiworkspace.v1.RunEventService.AppendEvent:input_type -> aiworkspace.v1.AppendEventRequest
-	16, // 18: aiworkspace.v1.PermissionService.CheckPermission:input_type -> aiworkspace.v1.CheckPermissionRequest
-	6,  // 19: aiworkspace.v1.JobService.ClaimNextJob:output_type -> aiworkspace.v1.ClaimNextJobResponse
-	8,  // 20: aiworkspace.v1.JobService.Heartbeat:output_type -> aiworkspace.v1.HeartbeatResponse
-	10, // 21: aiworkspace.v1.JobService.UpdateJobStatus:output_type -> aiworkspace.v1.UpdateJobStatusResponse
-	13, // 22: aiworkspace.v1.ContextService.GetExecutionContext:output_type -> aiworkspace.v1.GetExecutionContextResponse
-	15, // 23: aiworkspace.v1.RunEventService.AppendEvent:output_type -> aiworkspace.v1.AppendEventResponse
-	17, // 24: aiworkspace.v1.PermissionService.CheckPermission:output_type -> aiworkspace.v1.CheckPermissionResponse
-	19, // [19:25] is the sub-list for method output_type
-	13, // [13:19] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	3,  // 10: aiworkspace.v1.CallRoomToolRequest.meta:type_name -> aiworkspace.v1.RequestMeta
+	3,  // 11: aiworkspace.v1.AppendEventRequest.meta:type_name -> aiworkspace.v1.RequestMeta
+	3,  // 12: aiworkspace.v1.CheckPermissionRequest.meta:type_name -> aiworkspace.v1.RequestMeta
+	2,  // 13: aiworkspace.v1.CheckPermissionRequest.resource_type:type_name -> aiworkspace.v1.ResourceType
+	5,  // 14: aiworkspace.v1.JobService.ClaimNextJob:input_type -> aiworkspace.v1.ClaimNextJobRequest
+	7,  // 15: aiworkspace.v1.JobService.Heartbeat:input_type -> aiworkspace.v1.HeartbeatRequest
+	9,  // 16: aiworkspace.v1.JobService.UpdateJobStatus:input_type -> aiworkspace.v1.UpdateJobStatusRequest
+	11, // 17: aiworkspace.v1.ContextService.GetExecutionContext:input_type -> aiworkspace.v1.GetExecutionContextRequest
+	14, // 18: aiworkspace.v1.ContextService.CallRoomTool:input_type -> aiworkspace.v1.CallRoomToolRequest
+	16, // 19: aiworkspace.v1.RunEventService.AppendEvent:input_type -> aiworkspace.v1.AppendEventRequest
+	18, // 20: aiworkspace.v1.PermissionService.CheckPermission:input_type -> aiworkspace.v1.CheckPermissionRequest
+	6,  // 21: aiworkspace.v1.JobService.ClaimNextJob:output_type -> aiworkspace.v1.ClaimNextJobResponse
+	8,  // 22: aiworkspace.v1.JobService.Heartbeat:output_type -> aiworkspace.v1.HeartbeatResponse
+	10, // 23: aiworkspace.v1.JobService.UpdateJobStatus:output_type -> aiworkspace.v1.UpdateJobStatusResponse
+	13, // 24: aiworkspace.v1.ContextService.GetExecutionContext:output_type -> aiworkspace.v1.GetExecutionContextResponse
+	15, // 25: aiworkspace.v1.ContextService.CallRoomTool:output_type -> aiworkspace.v1.CallRoomToolResponse
+	17, // 26: aiworkspace.v1.RunEventService.AppendEvent:output_type -> aiworkspace.v1.AppendEventResponse
+	19, // 27: aiworkspace.v1.PermissionService.CheckPermission:output_type -> aiworkspace.v1.CheckPermissionResponse
+	21, // [21:28] is the sub-list for method output_type
+	14, // [14:21] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_workspace_proto_init() }
@@ -1609,7 +1778,7 @@ func file_workspace_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workspace_proto_rawDesc), len(file_workspace_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   4,
 		},

@@ -725,6 +725,39 @@ async function openRoomWorkspace(conversation = null) {
       });
       digest.append(refresh, output);
     }
+    if (data.tool_agents?.length) {
+      const tools = roomSection(root, 'Agent 文档工具委托');
+      const scopes = [['doc.read', '读取共享文档'], ['change.propose', '提交变更审阅']];
+      for (const agent of data.tool_agents) {
+        tools.append(roomElement('h4', agent.name));
+        for (const [scope, label] of scopes) {
+          const fields = {agent_id: agent.agent_id, scope};
+          const grant = agent.grants.find((item) => item.scope === scope);
+          if (!grant && !agent.can_grant) continue;
+          const expires = grant?.expires_at_unix_ms;
+          const status = !grant ? '未授权' : !grant.active ? '已到期' :
+            expires === null ? '长期有效' : `到期 ${new Date(expires).toLocaleString()}`;
+          const row = roomElement('div', `${label} · ${status}`, 'settings-row');
+          if (edit && agent.can_grant) {
+            const hours = roomElement('input', '');
+            hours.type = 'number';
+            hours.min = 1;
+            hours.max = 8760;
+            hours.placeholder = '留空表示长期';
+            hours.setAttribute('aria-label', `${agent.name} ${label}授权时长（小时）`);
+            const duration = roomElement('label', '有效期（小时）');
+            duration.append(hours);
+            row.append(duration, roomButton(grant?.active ? '更新授权' : '授权', () => {
+              if (!hours.reportValidity()) return;
+              const request = hours.value === '' ? fields : {...fields, ttl_seconds: hours.valueAsNumber * 3600};
+              return act('grant_agent_tool', request);
+            }));
+          }
+          if (edit && grant) row.append(roomButton('撤销', () => act('revoke_agent_tool', fields)));
+          tools.append(row);
+        }
+      }
+    }
     const doc = roomSection(root, `共享文档 · 版本 ${data.document.version}`);
     const editor = roomElement('textarea', '');
     editor.value = data.document.content;
@@ -797,7 +830,8 @@ async function openRoomWorkspace(conversation = null) {
       const entry = roomElement('details', '');
       const base = data.versions.find((version) => version.version === proposal.base_version);
       const original = proposal.base_version === 0 ? '' : base?.content ?? proposal.base_content;
-      entry.append(roomElement('summary', `${proposalLabels[proposal.status]} · 基于版本 ${proposal.base_version}`));
+      const author = proposal.agent_name ? ` · Agent ${proposal.agent_name}` : '';
+      entry.append(roomElement('summary', `${proposalLabels[proposal.status]} · 基于版本 ${proposal.base_version}${author}`));
       if (original !== undefined) {
         const changes = roomElement('div', '');
         entry.append(changes);

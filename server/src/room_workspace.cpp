@@ -5,6 +5,20 @@
 namespace ws {
 namespace {
 
+constexpr auto read_document_tool = "read_room_document";
+constexpr auto propose_document_tool = "propose_room_document_change";
+
+std::string proposal_insert(PgSession& s, const std::string& room, long long base, const std::string& content,
+                            const std::string& author, std::optional<std::string> agent = {},
+                            std::optional<std::string> run = {}, std::optional<std::string> call = {})
+{
+    const auto id = uuid4();
+    s.query("INSERT INTO conversation_proposals(id,conversation_id,base_version,content,author_id,"
+            "agent_id,agent_run_id,agent_call_index) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+            {id, room, std::to_string(base), content, author, agent, run, call});
+    return id;
+}
+
 bool can_invoke_doc_stats(PgSession& session, const std::string& conversation_id, const std::string& user_id)
 {
     return session.query(
@@ -174,9 +188,10 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
     for (int row = 0; row < versions.rows(); ++row)
         history.push_back({{"version", std::stoll(versions.get(row, 0))}, {"content", versions.get(row, 1)}});
     auto proposals = s.query(
-        "SELECT q.id::text,q.base_version::text,q.content,q.status,q.author_id::text,b.content "
+        "SELECT q.id::text,q.base_version::text,q.content,q.status,q.author_id::text,b.content,q.agent_id::text,a.name "
         "FROM conversation_proposals q LEFT JOIN conversation_document_versions b "
         "ON b.conversation_id=q.conversation_id AND b.version=q.base_version AND b.version < $2::bigint "
+        "LEFT JOIN agents a ON a.id=q.agent_id "
         "WHERE q.conversation_id=$1 ORDER BY q.created_at DESC,q.id LIMIT 100",
         {conversation_id, versions.rows() ? versions.get(versions.rows() - 1, 0) : "0"});
     Json cards = Json::array();
@@ -185,6 +200,31 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
                          {"content", proposals.get(row, 2)}, {"status", proposals.get(row, 3)},
                          {"author_id", proposals.get(row, 4)}});
         if (!proposals.is_null(row, 5)) cards.back()["base_content"] = proposals.get(row, 5);
+        if (!proposals.is_null(row, 6)) {
+            cards.back()["agent_id"] = proposals.get(row, 6);
+            cards.back()["agent_name"] = proposals.get(row, 7);
+        }
+    }
+    Json tool_agents = Json::array();
+    if (role != "viewer") {
+        const auto agents = s.query(
+            "SELECT a.id::text,a.name,(a.owner_id=$3)::text,g.scope,"
+            "(extract(epoch FROM g.expires_at)*1000)::bigint::text,"
+            "(g.expires_at IS NULL OR g.expires_at>clock_timestamp())::text "
+            "FROM project_agents pa JOIN agents a ON a.id=pa.agent_id "
+            "LEFT JOIN conversation_agent_tool_grants g ON g.conversation_id=$1 AND g.agent_id=a.id "
+            "WHERE pa.project_id=$2 AND ((a.owner_id=$3 AND a.status='active') OR ($4::boolean AND g.scope IS NOT NULL)) "
+            "ORDER BY a.name,a.id,g.scope", {conversation_id, room.get(0, 0), user_id, manager ? "true" : "false"});
+        for (int row = 0; row < agents.rows(); ++row) {
+            const auto id = agents.get(row, 0);
+            if (tool_agents.empty() || tool_agents.back()["agent_id"] != id)
+                tool_agents.push_back({{"agent_id", id}, {"name", agents.get(row, 1)},
+                                       {"can_grant", agents.get(row, 2) == "true"}, {"grants", Json::array()}});
+            if (!agents.is_null(row, 3))
+                tool_agents.back()["grants"].push_back({{"scope", agents.get(row, 3)},
+                    {"expires_at_unix_ms", agents.is_null(row, 4) ? Json(nullptr) : Json(std::stoll(agents.get(row, 4)))},
+                    {"active", agents.get(row, 5) == "true"}});
+        }
     }
     Json invitations = Json::array();
     Json grants = Json::array();
@@ -204,6 +244,7 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
     return {{"document", {{"version", version}, {"content", content}}}, {"versions", history},
             {"proposals", cards}, {"reminders", reminders}, {"invitations", invitations},
             {"can_manage", manager}, {"plugin_grants", grants}, {"document_stats_grantees", stats_grantees},
+            {"tool_agents", tool_agents},
             {"can_invoke_doc_stats", room_plugins().contains("doc-stats") && can_invoke_doc_stats(s, conversation_id, user_id)},
             {"can_invoke_room_digest", room_plugin_granted(s, conversation_id, "room-digest")},
             {"review_reminder_quiet_seconds", std::stoi(room.get(0, 2))},
@@ -259,7 +300,40 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         } else {
             auto role = requireRoomRole(s, project_id, conversation_id, user_id, true, "room.write", request_id);
             const bool manager = role == "owner" || room.get(0, 1) == user_id;
-            if (action == "set_review_quiet_window") {
+            if (action == "grant_agent_tool" || action == "revoke_agent_tool") {
+                const bool grant = action == "grant_agent_tool";
+                if (grant) require_allowed_fields(body, {"action", "agent_id", "scope", "ttl_seconds"});
+                else require_allowed_fields(body, {"action", "agent_id", "scope"});
+                const auto agent = json_string(body, "agent_id");
+                const auto scope = json_string(body, "scope");
+                require_uuid(agent, "agent_id");
+                if (scope != "doc.read" && scope != "change.propose")
+                    throw ServiceError(400, "VALIDATION_FAILED", "unsupported Agent tool scope");
+                const auto ownership = s.query(
+                    "SELECT a.owner_id::text FROM agents a JOIN project_agents pa ON pa.agent_id=a.id "
+                    "WHERE pa.project_id=$1 AND a.id=$2", {project_id, agent});
+                if (ownership.rows() != 1 || (ownership.get(0, 0) != user_id && (grant || !manager)))
+                    throw ServiceError(403, "FORBIDDEN", "Agent tool grant is not manageable");
+                metadata = {{"agent_id", agent}, {"scope", scope}};
+                if (grant) {
+                    requireProjectAgent(s, project_id, agent, user_id, "room.grant_agent_tool", request_id, conversation_id);
+                    std::optional<std::string> ttl;
+                    if (body.contains("ttl_seconds")) {
+                        const auto seconds = document_version(body, "ttl_seconds");
+                        if (seconds < 1 || seconds > 31536000)
+                            throw ServiceError(400, "VALIDATION_FAILED", "ttl_seconds must be between 1 and 31536000");
+                        ttl = std::to_string(seconds);
+                        metadata["ttl_seconds"] = seconds;
+                    }
+                    s.query("INSERT INTO conversation_agent_tool_grants(conversation_id,project_id,agent_id,scope,expires_at) "
+                            "VALUES($1,$2,$3,$4,clock_timestamp()+make_interval(secs => $5::double precision)) "
+                            "ON CONFLICT (conversation_id,agent_id,scope) DO UPDATE SET expires_at=EXCLUDED.expires_at",
+                            {conversation_id, project_id, agent, scope, ttl});
+                } else {
+                    s.query("DELETE FROM conversation_agent_tool_grants WHERE conversation_id=$1 AND agent_id=$2 AND scope=$3",
+                            {conversation_id, agent, scope});
+                }
+            } else if (action == "set_review_quiet_window") {
                 require_allowed_fields(body, {"action", "quiet_seconds"});
                 if (!manager) throw ServiceError(403, "FORBIDDEN", "room management is required");
                 const auto seconds = document_version(body, "quiet_seconds");
@@ -297,6 +371,8 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                     s.query("DELETE FROM conversation_doc_stats_grants WHERE conversation_id=$1 AND user_id=$2",
                             {conversation_id, target});
                     // Serialize with event appends and job completion through the Run row.
+                    s.query("DELETE FROM conversation_agent_tool_grants g USING agents a "
+                            "WHERE g.conversation_id=$1 AND g.agent_id=a.id AND a.owner_id=$2", {conversation_id, target});
                     s.query("UPDATE runs r SET cancel_requested=true FROM agents a "
                             "WHERE r.conversation_id=$1 AND r.agent_id=a.id "
                             "AND (r.initiated_by_user_id=$2 OR a.owner_id=$2) "
@@ -371,9 +447,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                 if (action != "reject_proposal" && base != current)
                     throw ServiceError(409, "CONFLICT", "document version changed");
                 if (action == "propose") {
-                    const auto id = uuid4();
-                    s.query("INSERT INTO conversation_proposals(id,conversation_id,base_version,content,author_id) "
-                            "VALUES($1,$2,$3,$4,$5)", {id, conversation_id, std::to_string(base), content, user_id});
+                    const auto id = proposal_insert(s, conversation_id, base, content, user_id);
                     result["id"] = id;
                     metadata["proposal_id"] = id;
                 } else if (action != "reject_proposal") {
@@ -393,6 +467,101 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         audit(s, "user", user_id, "room." + action, "conversation", conversation_id, "success", request_id, metadata);
         s.commit();
         return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+Json CoreService::roomToolNames(PgSession& s, const std::string& conversation_id, const std::string& agent_id)
+{
+    auto grants = s.query(
+        "SELECT g.scope FROM conversation_agent_tool_grants g JOIN conversations c ON c.id=g.conversation_id "
+        "JOIN projects p ON p.id=g.project_id JOIN agents a ON a.id=g.agent_id "
+        "WHERE g.conversation_id=$1 AND g.agent_id=$2 AND c.status='active' AND p.status='active' AND a.status='active' "
+        "AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) ORDER BY g.scope",
+        {conversation_id, agent_id});
+    Json tools = Json::array();
+    for (int i = 0; i < grants.rows(); ++i)
+        tools.push_back(grants.get(i, 0) == "doc.read" ? read_document_tool : propose_document_tool);
+    return tools;
+}
+
+Json CoreService::callRoomTool(const std::string& job_id, const std::string& run_id, const std::string& lease_token,
+                               const std::string& name, const std::string& arguments, int index,
+                               const std::string& request_id)
+{
+    require_uuid(job_id, "job_id");
+    require_uuid(run_id, "run_id");
+    const bool read = name == read_document_tool;
+    if ((!read && name != propose_document_tool) || index < 1 || index > 8 || arguments.size() > 256000)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid room tool request");
+    auto args = Json::parse(arguments, nullptr, false);
+    if (!args.is_object()) throw ServiceError(400, "VALIDATION_FAILED", "tool arguments must be a JSON object");
+    if (read) require_allowed_fields(args, {});
+    else require_allowed_fields(args, {"base_version", "content"});
+    const auto base = read ? 0 : document_version(args, "base_version");
+    const auto content = read ? "" : document_content(args);
+    auto s = db_.session();
+    auto target = s.query(
+        "SELECT c.project_id::text,c.id::text,r.agent_id::text,a.owner_id::text,r.initiated_by_user_id::text "
+        "FROM jobs j JOIN runs r ON r.id=j.run_id JOIN conversations c ON c.id=r.conversation_id "
+        "JOIN agents a ON a.id=r.agent_id WHERE j.id=$1 AND r.id=$2 AND j.lease_token=$3 "
+        "AND j.status='running' AND j.lease_until>clock_timestamp()", {job_id, run_id, lease_token});
+    if (target.rows() != 1) throw ServiceError(409, "JOB_LEASE_INVALID", "job lease is invalid or expired");
+    const auto project = target.get(0, 0), room = target.get(0, 1), agent = target.get(0, 2);
+    const auto owner = target.get(0, 3), initiator = target.get(0, 4);
+    const std::string action = "room.tool." + name;
+    Json metadata = {{"agent_id", agent}, {"initiated_by_user_id", initiator}};
+    s.begin();
+    try {
+        // Match room writes: project before Run/Job locks. Recheck the lease after waiting.
+        const auto permission = read ? "room.read" : "room.write";
+        requireRoomRole(s, project, room, initiator, true, permission, request_id);
+        if (owner != initiator) requireRoomRole(s, project, room, owner, false, permission, request_id);
+        requireProjectAgent(s, project, agent, owner, permission, request_id, room);
+        auto lease = s.query(
+            "SELECT r.cancel_requested FROM jobs j JOIN runs r ON r.id=j.run_id "
+            "WHERE j.id=$1 AND r.id=$2 AND j.lease_token=$3 AND j.status='running' "
+            "AND j.lease_until>clock_timestamp() AND r.status='running' FOR UPDATE OF j,r",
+            {job_id, run_id, lease_token});
+        if (lease.rows() != 1) throw ServiceError(409, "JOB_LEASE_INVALID", "job lease is invalid or expired");
+        if (lease.get(0, 0) == "t") throw ServiceError(409, "RUN_CANCELLED", "run cancellation requested");
+        const auto tools = roomToolNames(s, room, agent);
+        if (std::find(tools.begin(), tools.end(), name) == tools.end())
+            throw ServiceError(403, "FORBIDDEN", "Agent tool is not authorized in this room");
+        Json result;
+        if (read) {
+            auto document = s.query("SELECT version::text,content FROM conversation_document_versions "
+                                    "WHERE conversation_id=$1 ORDER BY version DESC LIMIT 1", {room});
+            result = {{"version", document.rows() ? std::stoll(document.get(0, 0)) : 0LL},
+                      {"content", document.rows() ? document.get(0, 1) : ""}};
+        } else {
+            auto prior = s.query(
+                "SELECT id::text,status,(base_version=$3 AND content=$4) FROM conversation_proposals "
+                "WHERE agent_run_id=$1 AND agent_call_index=$2",
+                {run_id, std::to_string(index), std::to_string(base), content});
+            if (prior.rows()) {
+                if (prior.get(0, 2) != "t")
+                    throw ServiceError(409, "CONFLICT", "tool call index already used with different arguments");
+                result = {{"proposal_id", prior.get(0, 0)}, {"status", prior.get(0, 1)}};
+            } else {
+                auto current = s.query("SELECT COALESCE(MAX(version),0)::text FROM conversation_document_versions "
+                                       "WHERE conversation_id=$1", {room});
+                if (base != std::stoll(current.get(0, 0)))
+                    throw ServiceError(409, "CONFLICT", "document version changed");
+                const auto id = proposal_insert(s, room, base, content, owner, agent, run_id, std::to_string(index));
+                result = {{"proposal_id", id}, {"status", "pending"}};
+            }
+            metadata["proposal_id"] = result["proposal_id"];
+        }
+        audit(s, "worker", agent, action, "run", run_id, "success", request_id, metadata);
+        s.commit();
+        return result;
+    } catch (const ServiceError& error) {
+        s.rollback();
+        if (error.code == "FORBIDDEN") audit(s, "worker", agent, action, "run", run_id, "denied", request_id, metadata);
+        throw;
     } catch (...) {
         s.rollback();
         throw;

@@ -6,7 +6,7 @@ option go_package = "ai-workspace-v2/worker/gen/aiworkspace/v1;aiworkspacev1";
 option java_multiple_files = true;
 option java_package = "com.aiworkspace.v1";
 
-// Contract version: 1.3.0
+// Contract version: 1.4.0
 // C++ owns all persistence. Workers receive only leased execution context.
 
 service JobService {
@@ -17,6 +17,7 @@ service JobService {
 
 service ContextService {
   rpc GetExecutionContext(GetExecutionContextRequest) returns (GetExecutionContextResponse);
+  rpc CallRoomTool(CallRoomToolRequest) returns (CallRoomToolResponse);
 }
 
 service RunEventService {
@@ -145,6 +146,25 @@ message GetExecutionContextResponse {
   string project_id = 13;
   string agent_owner_id = 14;
   string initiated_by_user_id = 15;
+  repeated string room_tools = 16;
+}
+
+message CallRoomToolRequest {
+  RequestMeta meta = 1;
+  string job_id = 2;
+  string run_id = 3;
+  string lease_token = 4;
+  string name = 5;
+  // JSON object. read_room_document takes {}. propose_room_document_change
+  // takes {base_version: integer, content: string}.
+  string arguments_json = 6;
+  // Sequential tool call number within the model loop, from 1 through 8.
+  int32 call_index = 7;
+}
+
+message CallRoomToolResponse {
+  // Read returns {version, content}. Propose returns {proposal_id, status}.
+  string result_json = 1;
 }
 
 message AppendEventRequest {

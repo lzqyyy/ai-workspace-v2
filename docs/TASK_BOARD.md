@@ -8,6 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | REVIEW | [验收交接](handoffs/room-invitation-codes.md) |
 | WORKSPACE-AUDIT-CI 房间审计诊断与 GitHub CI | COORD | REVIEW | [验收交接](handoffs/room-audit-ci.md) |
 | WORKSPACE-PLUGIN-MEMBER-GRANTS 房间插件清单及成员授权 | COORD | REVIEW | [验收交接](handoffs/room-plugin-member-grants.md) |
 | WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | REVIEW | [验收交接](handoffs/room-agent-tools.md) |

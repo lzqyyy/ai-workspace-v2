@@ -21,6 +21,7 @@ public:
     CoreService(const CoreService&) = delete;
     CoreService& operator=(const CoreService&) = delete;
 
+    Json provisionUser(const Json& body);
     Json login(const std::string& username, const std::string& password, const std::string& request_id);
     void checkRequestRate(const std::string& key, int limit);
     void pruneRequestRates();
@@ -65,6 +66,8 @@ public:
     Json createProjectConversation(const std::string& user_id, const std::string& project_id, const Json& body,
                                    const std::string& request_id);
     Json listRoomInvitations(const std::string& user_id, const std::string& project_id, const std::string& request_id);
+    Json redeemRoomInvitationCode(const std::string& user_id, const std::string& project_id,
+                                  const Json& body, const std::string& request_id);
     Json getRoomWorkspace(const std::string& user_id, const std::string& conversation_id, const std::string& request_id,
                           bool reminders_only = false);
     Json updateRoomWorkspace(const std::string& user_id, const std::string& conversation_id, const Json& body,

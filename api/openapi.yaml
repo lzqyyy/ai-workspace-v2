@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.11.0
+  version: 1.12.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -856,6 +856,38 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ProjectRoomInvitations' }
         '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Conversations]
+      operationId: redeemRoomInvitationCode
+      description: Redeem a single-use room invitation code as its designated current Project member.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        '200':
+          description: Room invitation accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, conversation_id]
+                properties:
+                  ok: { type: boolean, const: true }
+                  conversation_id: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/projects/{project_id}/room-plugins:
     get:
       tags: [Conversations]
@@ -1277,6 +1309,7 @@ components:
             properties:
               user_id: { type: string, format: uuid }
               accepted: { type: boolean }
+              code_expires_at: { type: string, format: date-time }
         can_manage: { type: boolean }
         plugin_grants: { type: array, items: { type: string } }
         document_stats_grantees:
@@ -1322,7 +1355,8 @@ components:
       additionalProperties: false
       required: [action]
       description: |
-        invite and revoke_invitation take user_id. accept_invitation uses the authenticated user.
+        invite, issue_invitation_code and revoke_invitation take user_id. accept_invitation uses the authenticated user.
+        issue_invitation_code creates or rotates a 72-hour code for a current Project member and replaces any pending inbox invitation.
         save_document and propose take base_version and content. restore_document takes base_version and version.
         accept_proposal and reject_proposal take proposal_id. grant_plugin and revoke_plugin take plugin_id.
         Member-callable plugin grants require user_id. review-reminder grants authorize the room's background task.
@@ -1334,7 +1368,7 @@ components:
       properties:
         action:
           type: string
-          enum: [invite, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
+          enum: [invite, issue_invitation_code, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
         user_id: { type: string, format: uuid }
         agent_id: { type: string, format: uuid }
         scope: { type: string, enum: [doc.read, change.propose] }
@@ -1351,6 +1385,8 @@ components:
       required: [ok]
       properties:
         ok: { type: boolean, const: true }
+        code: { type: string, pattern: '^[a-f0-9]{64}$' }
+        code_expires_at: { type: string, format: date-time }
         id: { type: string, format: uuid }
         version: { type: integer, minimum: 1 }
         room_digest:

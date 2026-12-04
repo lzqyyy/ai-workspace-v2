@@ -211,28 +211,39 @@ inline std::vector<std::string> split(std::string_view value, char delimiter)
     return parts;
 }
 
-inline bool verify_password(const std::string& password, const std::string& encoded)
+inline std::string password_digest(const std::string& password, const std::string& salt_hex, int iterations)
 {
-    auto parts = split(encoded, '$');
-    if (parts.size() != 4 || parts[0] != "pbkdf2_sha256") return false;
-    const int iterations = std::stoi(parts[1]);
-    const auto salt = split(parts[2], ':');
-    (void)salt;
     std::vector<unsigned char> salt_bytes;
-    const std::string& salt_hex = parts[2];
-    if (salt_hex.size() % 2 != 0) return false;
+    if (salt_hex.size() % 2 != 0) return {};
     for (std::size_t i = 0; i < salt_hex.size(); i += 2) {
         salt_bytes.push_back(static_cast<unsigned char>(std::stoi(salt_hex.substr(i, 2), nullptr, 16)));
     }
     unsigned char output[32];
     if (PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()), salt_bytes.data(),
                           static_cast<int>(salt_bytes.size()), iterations, EVP_sha256(), sizeof(output), output) != 1) {
-        return false;
+        return {};
     }
     std::ostringstream hex;
     hex << std::hex << std::setfill('0');
     for (unsigned char byte : output) hex << std::setw(2) << static_cast<int>(byte);
-    const std::string actual = hex.str();
+    return hex.str();
+}
+
+inline std::string hash_password(const std::string& password)
+{
+    constexpr int iterations = 120000;
+    const auto salt = random_bytes_hex(16);
+    const auto digest = password_digest(password, salt, iterations);
+    if (digest.empty()) throw ServiceError(500, "INTERNAL", "password hashing failed", true);
+    return "pbkdf2_sha256$" + std::to_string(iterations) + "$" + salt + "$" + digest;
+}
+
+inline bool verify_password(const std::string& password, const std::string& encoded)
+{
+    auto parts = split(encoded, '$');
+    if (parts.size() != 4 || parts[0] != "pbkdf2_sha256") return false;
+    const auto actual = password_digest(password, parts[2], std::stoi(parts[1]));
+    if (actual.empty()) return false;
     return actual.size() == parts[3].size() && CRYPTO_memcmp(actual.data(), parts[3].data(), actual.size()) == 0;
 }
 

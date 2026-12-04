@@ -252,10 +252,14 @@ Json CoreService::getRoomWorkspace(const std::string& user_id, const std::string
         if (member == user_id && grants_for_members.get(row, 3) == "true") callable.push_back(id);
     }
     if (manager) {
-        auto members = s.query("SELECT user_id::text,accepted::text FROM conversation_invitations "
-                               "WHERE conversation_id=$1 ORDER BY user_id", {conversation_id});
-        for (int row = 0; row < members.rows(); ++row)
+        auto members = s.query(
+            "SELECT user_id::text,accepted::text,NULL::text FROM conversation_invitations WHERE conversation_id=$1 "
+            "UNION ALL SELECT user_id::text,'false',to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+            "FROM conversation_invitation_codes WHERE conversation_id=$1 ORDER BY 1", {conversation_id});
+        for (int row = 0; row < members.rows(); ++row) {
             invitations.push_back({{"user_id", members.get(row, 0)}, {"accepted", members.get(row, 1) == "true"}});
+            if (!members.is_null(row, 2)) invitations.back()["code_expires_at"] = members.get(row, 2);
+        }
         auto plugins = s.query("SELECT plugin_id FROM conversation_plugin_grants WHERE conversation_id=$1 ORDER BY plugin_id",
                                {conversation_id});
         for (int row = 0; row < plugins.rows(); ++row) grants.push_back(plugins.get(row, 0));
@@ -381,7 +385,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                             "AND a.owner_id=$2 RETURNING c.id", {conversation_id, user_id, enabled ? "true" : "false"}).rows() != 1)
                     throw ServiceError(403, "FORBIDDEN", "the default agent owner must authorize chat reminders");
                 metadata["enabled"] = enabled;
-            } else if (action == "invite" || action == "revoke_invitation") {
+            } else if (action == "invite" || action == "issue_invitation_code" || action == "revoke_invitation") {
                 require_allowed_fields(body, {"action", "user_id"});
                 const auto target = json_string(body, "user_id");
                 require_uuid(target, "user_id");
@@ -389,13 +393,36 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                 if (!manager) throw ServiceError(403, "FORBIDDEN", "room management is required");
                 if (room.get(0, 2) != "invited" || target == room.get(0, 1))
                     throw ServiceError(409, "CONFLICT", "this room invitation cannot be changed");
-                if (action == "invite") {
+                if (action != "revoke_invitation") {
                     auto member = s.query("SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2",
                                           {project_id, target});
                     if (member.rows() != 1) throw ServiceError(403, "FORBIDDEN", "invitee must be a project member");
-                    s.query("INSERT INTO conversation_invitations(conversation_id,project_id,user_id) "
-                            "VALUES($1,$2,$3) ON CONFLICT DO NOTHING", {conversation_id, project_id, target});
+                    if (action == "issue_invitation_code") {
+                        const auto accepted = s.query(
+                            "SELECT 1 FROM conversation_invitations WHERE conversation_id=$1 AND user_id=$2 AND accepted",
+                            {conversation_id, target});
+                        if (accepted.rows() != 0) throw ServiceError(409, "CONFLICT", "member has already joined the room");
+                        const auto code = random_bytes_hex(32);
+                        auto issued = s.query(
+                            "INSERT INTO conversation_invitation_codes(conversation_id,project_id,user_id,code_hash,expires_at) "
+                            "VALUES($1,$2,$3,$4,clock_timestamp()+interval '72 hours') "
+                            "ON CONFLICT (conversation_id,user_id) DO UPDATE "
+                            "SET code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at "
+                            "RETURNING to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+                            {conversation_id, project_id, target, sha256_hex(code)});
+                        s.query("DELETE FROM conversation_invitations WHERE conversation_id=$1 AND user_id=$2 AND NOT accepted",
+                                {conversation_id, target});
+                        result["code"] = code;
+                        result["code_expires_at"] = issued.get(0, 0);
+                    } else {
+                        s.query("DELETE FROM conversation_invitation_codes WHERE conversation_id=$1 AND user_id=$2",
+                                {conversation_id, target});
+                        s.query("INSERT INTO conversation_invitations(conversation_id,project_id,user_id) "
+                                "VALUES($1,$2,$3) ON CONFLICT DO NOTHING", {conversation_id, project_id, target});
+                    }
                 } else {
+                    s.query("DELETE FROM conversation_invitation_codes WHERE conversation_id=$1 AND user_id=$2",
+                            {conversation_id, target});
                     s.query("DELETE FROM conversation_invitations WHERE conversation_id=$1 AND user_id=$2",
                             {conversation_id, target});
                     s.query("DELETE FROM conversation_member_plugin_grants WHERE conversation_id=$1 AND user_id=$2",
@@ -498,6 +525,39 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         audit(s, "user", user_id, "room." + action, "conversation", conversation_id, "success", request_id, metadata);
         s.commit();
         return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+Json CoreService::redeemRoomInvitationCode(const std::string& user_id, const std::string& project_id,
+                                           const Json& body, const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    require_allowed_fields(body, {"code"});
+    const auto code = trim(json_string(body, "code"));
+    if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid invitation code format");
+    auto s = db_.session();
+    s.begin();
+    try {
+        requireProjectRole(s, project_id, user_id, true, "room.invitation.accept", request_id);
+        auto project = s.query("SELECT status FROM projects WHERE id=$1", {project_id});
+        if (project.get(0, 0) != "active") throw ServiceError(409, "CONFLICT", "project is archived");
+        auto consumed = s.query(
+            "DELETE FROM conversation_invitation_codes k USING conversations c, users u "
+            "WHERE k.project_id=$1 AND k.user_id=$2 AND k.code_hash=$3 AND k.expires_at>clock_timestamp() "
+            "AND k.conversation_id=c.id AND c.visibility='invited' AND c.status='active' AND u.id=$2 AND u.status='active' "
+            "RETURNING k.conversation_id::text", {project_id, user_id, sha256_hex(code)});
+        if (consumed.rows() != 1) throw ServiceError(403, "FORBIDDEN", "room invitation code is not available");
+        const auto conversation_id = consumed.get(0, 0);
+        s.query("INSERT INTO conversation_invitations(conversation_id,project_id,user_id,accepted) "
+                "VALUES($1,$2,$3,true) ON CONFLICT (conversation_id,user_id) DO UPDATE SET accepted=true",
+                {conversation_id, project_id, user_id});
+        audit(s, "user", user_id, "room.redeem_invitation_code", "conversation", conversation_id, "success", request_id);
+        s.commit();
+        return {{"ok", true}, {"conversation_id", conversation_id}};
     } catch (...) {
         s.rollback();
         throw;

@@ -365,10 +365,12 @@ void Api::registerRoutes()
 
     app.registerHandler("/api/v1/projects/{1}/room-invitations",
         [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
-            run_json(req, cb, true, [this, id](const AuthSession& s, const std::string& rid) {
-                return service_.listRoomInvitations(s.user_id, id, rid);
+            run_json(req, cb, true, [this, req, id](const AuthSession& s, const std::string& rid) {
+                if (req->method() == Get) return service_.listRoomInvitations(s.user_id, id, rid);
+                enforce_origin(req);
+                return service_.redeemRoomInvitationCode(s.user_id, id, parse_body(req), rid);
             });
-        }, {Get});
+        }, {Get, Post});
     app.registerHandler("/api/v1/projects/{1}/room-plugins",
         [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
             run_json(req, cb, true, [this, id](const AuthSession& s, const std::string& rid) {

@@ -37,6 +37,21 @@ docker compose --env-file .env -f deploy/docker-compose.yml down
 
 保留数据库卷。彻底清理测试数据需显式删除卷，执行前必须确认不会丢失生产数据。
 
+### 预置试点账号
+
+Core 启动并完成迁移后，从已有容器执行运维命令。密码经掩码输入，命令只输出账号 ID、用户名和显示名。
+
+```powershell
+@{
+    username = Read-Host '试点用户名'
+    display_name = Read-Host '显示名'
+    password = Read-Host '密码（至少 8 个字符）' -MaskInput
+} | ConvertTo-Json -Compress |
+    docker compose --env-file .env -f deploy/docker-compose.yml exec -T core /app/workspace_server --provision-user
+```
+
+账号使用现有登录入口。项目成员资格由既有入组流程授予，房间管理者可再为项目成员签发房间邀请码。历史 demo 账号仍只供本地验收。
+
 ## 3. 迁移
 
 - Core 启动时按文件名顺序执行 `db/migrations/*.sql`。

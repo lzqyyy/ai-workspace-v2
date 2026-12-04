@@ -669,10 +669,21 @@ async function openRoomWorkspace(conversation = null) {
     root.inert = true;
     errorText.textContent = '';
     try {
-      await api(path, {method: 'POST', body: JSON.stringify({action, ...fields})});
+      const result = await api(path, {method: 'POST', body: JSON.stringify(action ? {action, ...fields} : fields)});
       if (!current()) return;
-      if (action === 'accept_invitation') await refreshProjectData();
+      if (action === 'accept_invitation' || action === null) await refreshProjectData();
       if (current()) await openRoomWorkspace(conversation);
+      if (current() && action === 'issue_invitation_code') {
+        const label = roomElement('label', `本次邀请码 · ${new Date(result.code_expires_at).toLocaleString()} 到期`);
+        const output = roomElement('input', '');
+        output.readOnly = true;
+        output.setAttribute('aria-label', '本次邀请码');
+        output.value = result.code;
+        label.append(output);
+        root.prepend(label);
+        output.focus();
+        output.select();
+      }
     } catch (error) { if (current()) errorText.textContent = error.message; }
     finally { root.inert = false; }
   };
@@ -689,6 +700,17 @@ async function openRoomWorkspace(conversation = null) {
         const row = roomElement('div', invite.title, 'settings-row');
         if (projectActive()) row.append(roomButton('接受邀请', () => post(roomWorkspacePath(invite.conversation_id), 'accept_invitation')));
         inbox.append(row);
+      }
+      if (projectActive()) {
+        const code = roomElement('input', '');
+        code.autocomplete = 'off';
+        code.setAttribute('aria-label', '房间邀请码');
+        const label = roomElement('label', '房间邀请码');
+        label.append(code);
+        inbox.append(label, roomButton('兑换邀请码', () => {
+          const value = code.value.trim();
+          if (value) return post(`${projectPath}/room-invitations`, null, {code: value});
+        }));
       }
       const catalog = roomSection(root, '项目插件');
       for (const plugin of plugins.items) {
@@ -872,9 +894,14 @@ async function openRoomWorkspace(conversation = null) {
         picker.append(option);
       }
       if (picker.options.length)
-        invitations.append(picker, roomButton('发送邀请', () => act('invite', {user_id: picker.value})));
+        invitations.append(picker, roomButton('发送邀请', () => act('invite', {user_id: picker.value})),
+          roomButton('生成邀请码', () => act('issue_invitation_code', {user_id: picker.value})));
       for (const invite of data.invitations) {
-        const row = roomElement('div', `${nameOf(invite.user_id)} · ${invite.accepted ? '已加入' : '待接受'}`, 'settings-row');
+        const status = invite.accepted ? '已加入' : invite.code_expires_at
+          ? `邀请码到期时间 ${new Date(invite.code_expires_at).toLocaleString()}` : '待接受';
+        const row = roomElement('div', `${nameOf(invite.user_id)} · ${status}`, 'settings-row');
+        if (invite.code_expires_at)
+          row.append(roomButton('重新生成邀请码', () => act('issue_invitation_code', {user_id: invite.user_id})));
         row.append(roomButton('撤销', () => act('revoke_invitation', {user_id: invite.user_id})));
         invitations.append(row);
       }

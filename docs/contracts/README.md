@@ -1,6 +1,6 @@
 # 冻结契约索引
 
-版本：`OpenAPI 1.11.0 / Proto 1.4.0`。房间插件与 Agent 工具的授权和迁移见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。审计链诊断见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26。
+版本：`OpenAPI 1.12.0 / Proto 1.4.0`。房间邀请、插件与 Agent 工具见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。账号和审计链见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26。
 
 | 契约 | 文件 | 校验 |
 |---|---|---|

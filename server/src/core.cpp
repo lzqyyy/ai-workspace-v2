@@ -454,6 +454,42 @@ std::string CoreService::requireProjectAgent(PgSession& session, const std::stri
     return r.get(0, 0);
 }
 
+Json CoreService::provisionUser(const Json& body)
+{
+    for (const auto& [field, value] : body.items()) {
+        if (field != "username" && field != "display_name" && field != "password")
+            throw ServiceError(400, "VALIDATION_FAILED", "unexpected account input field");
+    }
+    const auto username = trim(json_string(body, "username"));
+    const auto display_name = trim(json_string(body, "display_name", username));
+    const auto password = json_string(body, "password");
+    require_text(username, "username", 80);
+    require_text(display_name, "display_name", 120);
+    require_text(password, "password", 200);
+    if (username.size() < 3 || username.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+            != std::string::npos || username.front() == '.' || username.front() == '_' || username.front() == '-')
+        throw ServiceError(400, "VALIDATION_FAILED", "username must start with a letter or digit and contain 3-80 username characters");
+    if (display_name.find('\0') != std::string::npos || password.find('\0') != std::string::npos ||
+        utf8_codepoint_length(password) < 8)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid display name or password");
+    const auto password_hash = hash_password(password);
+    const auto id = uuid4();
+    auto s = db_.session();
+    s.begin();
+    try {
+        const auto inserted = s.query(
+            "INSERT INTO users(id,username,display_name,password_hash) VALUES($1,$2,$3,$4) "
+            "ON CONFLICT DO NOTHING RETURNING id", {id, username, display_name, password_hash});
+        if (inserted.rows() != 1) throw ServiceError(409, "CONFLICT", "username is already in use");
+        audit(s, "system", {}, "auth.provision_user", "user", id, "success", uuid4());
+        s.commit();
+        return {{"id", id}, {"username", username}, {"display_name", display_name}};
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
 Json CoreService::login(const std::string& username, const std::string& password, const std::string& request_id)
 {
     require_text(username, "username", 80);

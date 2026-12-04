@@ -30,6 +30,31 @@ def main():
         return client.request("POST", workspace, {"action": name, **fields})
 
     assert [item["id"] for item in editor.request("GET", conversations)["items"]] == [shared["id"]]
+    assert editor.request("GET", f"/api/v1/conversations/{shared['id']}/workspace")["document"]["version"] == 0
+    expect_error(owner, "POST", conversations, 400, "VALIDATION_FAILED", {
+        "agent_id": agent["id"], "title": "Invalid public mode", "visibility": "public",
+    })
+    code_room = owner.request("POST", conversations, {
+        "agent_id": agent["id"], "title": "Code invitation", "visibility": "invited",
+    })
+    code_workspace = f"/api/v1/conversations/{code_room['id']}/workspace"
+    inbox = f"{project_url}/room-invitations"
+    target = {"user_id": editor_user["id"]}
+    issue = {"action": "issue_invitation_code", **target}
+    first = owner.request("POST", code_workspace, issue)
+    assert len(first["code"]) == 64 and first["code_expires_at"].endswith("Z")
+    assert editor.request("GET", inbox)["items"] == []
+    expect_error(editor, "GET", code_workspace, 403, "FORBIDDEN")
+    expect_error(editor, "POST", code_workspace, 403, "FORBIDDEN", {"action": "accept_invitation"})
+    expect_error(owner, "POST", inbox, 403, "FORBIDDEN", {"code": first["code"]})
+    owner.request("POST", code_workspace, {"action": "revoke_invitation", **target})
+    expect_error(editor, "POST", inbox, 403, "FORBIDDEN", {"code": first["code"]})
+    second = owner.request("POST", code_workspace, issue)
+    third = owner.request("POST", code_workspace, issue)
+    expect_error(editor, "POST", inbox, 403, "FORBIDDEN", {"code": second["code"]})
+    assert editor.request("POST", inbox, {"code": third["code"]})["conversation_id"] == code_room["id"]
+    expect_error(editor, "POST", inbox, 403, "FORBIDDEN", {"code": third["code"]})
+    assert editor.request("GET", code_workspace)["document"]["version"] == 0
     for path in (workspace, f"{room}/messages", f"{room}/events", f"{room}/audit-events"):
         expect_error(editor, "GET", path, 403, "FORBIDDEN")
     action(owner, "invite", user_id=editor_user["id"])

@@ -43,6 +43,7 @@ EXPECTED_PATHS = {
     ("/api/v1/projects/{project_id}/archive", "post"),
     ("/api/v1/projects/{project_id}/audit-events", "get"),
     ("/api/v1/projects/{project_id}/room-invitations", "post"),
+    ("/api/v1/conversations/{conversation_id}/runs", "post"),
     ("/api/v1/conversations/{conversation_id}/audit-events", "get"),
     ("/api/v1/projects/{project_id}/members", "post"),
     ("/api/v1/projects/{project_id}/members", "get"),
@@ -81,7 +82,7 @@ def main() -> int:
     source = OPENAPI.read_text(encoding="utf-8")
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.12.0"
+    assert api["info"]["version"] == "1.13.0"
     for ref in set(re.findall(r"#/components/[\w/]+", source)):
         target = api
         for key in ref[2:].split("/"):
@@ -181,7 +182,7 @@ def main() -> int:
     )
 
     proto = PROTO.read_text(encoding="utf-8")
-    assert "Contract version: 1.4.0" in proto
+    assert "Contract version: 1.5.0" in proto
     assert 'package aiworkspace.v1;' in proto
     rpcs = set(re.findall(r"\brpc\s+(\w+)\s*\(", proto))
     assert rpcs == EXPECTED_RPCS, f"RPC mismatch: {sorted(rpcs)}"

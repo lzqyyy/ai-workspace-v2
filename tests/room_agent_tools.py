@@ -50,15 +50,19 @@ def main():
     with grpc.insecure_channel(grpc_target) as channel:
         jobs, context = rpc.JobServiceStub(channel), rpc.ContextServiceStub(channel)
 
-        def claim(target_room, agent_id, expected_tools):
-            run_id = send(owner, target_room, agent_id, "Review the shared document", str(uuid4()))["run_id"]
+        def claim_run(run_id, expected_tools, standalone_prompt=""):
             lease = jobs.ClaimNextJob(pb.ClaimNextJobRequest(worker_id="tool-test", available_slots=1),
                                       metadata=metadata, timeout=5).job
             assert lease.run_id == run_id
             key = dict(job_id=lease.job_id, run_id=run_id, lease_token=lease.lease_token)
             run = context.GetExecutionContext(pb.GetExecutionContextRequest(**key), metadata=metadata, timeout=5)
             assert set(run.room_tools) == set(expected_tools), run.room_tools
+            assert run.standalone_prompt == standalone_prompt
             return key
+
+        def claim(target_room, agent_id, expected_tools):
+            run_id = send(owner, target_room, agent_id, "Review the shared document", str(uuid4()))["run_id"]
+            return claim_run(run_id, expected_tools)
 
         def tool(key, name, index, args=None, error=None):
             try:
@@ -76,7 +80,8 @@ def main():
                 **key, status=pb.JOB_STATUS_SUCCEEDED, final_content="Completed"),
                 metadata=metadata, timeout=5).accepted
 
-        key = claim(room_id, other_agent["id"], [])
+        private_seed = send(owner, room_id, other_agent["id"], "Private room only marker", str(uuid4()))
+        key = claim_run(private_seed["run_id"], [])
         tool(key, read, 1, error=grpc.StatusCode.PERMISSION_DENIED)
         finish(key)
         another = owner.request("POST", f"{project_path}/conversations",
@@ -115,6 +120,41 @@ def main():
         owner.request("POST", workspace, {"action": "invite", "user_id": editor_id})
         editor.request("POST", workspace, {"action": "accept_invitation"})
         assert editor.request("GET", workspace)["tool_agents"][0]["grants"] == []
+        finish(key)
+
+        shared_room = another["id"]
+        shared_path = f"/api/v1/conversations/{shared_room}"
+        recent, search = "read_recent_room_messages", "search_room_messages"
+        seed = send(owner, shared_room, agent["id"], "Literal marker %_ in this room", str(uuid4()))
+        finish(claim_run(seed["run_id"], []))
+        prompt = "Summarize the discussion"
+        request = {"target_agent_id": agent["id"], "client_request_id": str(uuid4()), "prompt": prompt}
+        before = owner.request("GET", f"{shared_path}/messages")["items"]
+        standalone = owner.request("POST", f"{shared_path}/runs", request)
+        assert "message" not in standalone and not standalone["duplicate"]
+        duplicate = owner.request("POST", f"{shared_path}/runs", request)
+        assert duplicate["run_id"] == standalone["run_id"] and duplicate["duplicate"]
+        assert owner.request("GET", f"{shared_path}/messages")["items"] == before
+        expect_error(owner, "POST", f"{shared_path}/runs", 409, "CONFLICT", dict(request, client_request_id=str(uuid4())))
+        key = claim_run(standalone["run_id"], [], prompt)
+        tool(key, recent, 1, error=grpc.StatusCode.PERMISSION_DENIED)
+        editor.request("POST", f"{shared_path}/workspace", dict(read_grant, scope="room.read"))
+        assert tool(key, recent, 2, {"limit": 1})["messages"][0]["content"] == "Completed"
+        matches = tool(key, search, 3, {"query": "%_"})["hits"]
+        assert len(matches) == 1 and "Literal marker" in matches[0]["content"]
+        assert tool(key, search, 4, {"query": "Private room only marker"})["hits"] == []
+        tool(key, search, 5, {"query": "%_", "room_id": room_id}, grpc.StatusCode.INVALID_ARGUMENT)
+        tool(dict(key, lease_token="invalid"), recent, 6, error=grpc.StatusCode.FAILED_PRECONDITION)
+        owner.request("POST", f"{shared_path}/workspace", {"action": "revoke_agent_tool", "agent_id": agent["id"], "scope": "room.read"})
+        tool(key, recent, 7, error=grpc.StatusCode.PERMISSION_DENIED)
+        owner.request("POST", f"/api/v1/runs/{standalone['run_id']}/cancel")
+        finish(key)
+        editor.request("POST", f"{shared_path}/workspace", dict(read_grant, scope="room.read"))
+        retry_path = f"/api/v1/runs/{standalone['run_id']}/retry"
+        headers = {"Idempotency-Key": str(uuid4())}
+        retried = owner.request("POST", retry_path, headers=headers)
+        assert "message" not in retried and owner.request("POST", retry_path, headers=headers)["run_id"] == retried["run_id"]
+        finish(claim_run(retried["run_id"], [recent, search], prompt))
     print("room Agent tools: PASS")
 
 

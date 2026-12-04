@@ -54,3 +54,4 @@
 - REST 契约版本升级为 `1.0.1`，URL、端口、SSE envelope 和 Run 状态机不变。
 - 数据库从迁移 `007` 增至 `008`；2026-11-26 再增至 `010_single_active_run`。
 - 新增/修改的测试必须覆盖：`client_request_id` 缺失、header/body 不一致、不同用户同 key、owner retry editor Run 后的归属、2H+2A 与迁移重放。
+- 2026-12-04 增量使用 REST 1.13.0、Proto 1.5.0 和迁移 021。独立 Run 按房间和发起者对 `client_request_id` 去重，保存独立提示词和启动时的会话序号。已有消息触发 Run 继续关联原消息。独立 Run 的重试复用原输入及历史截点。先升级 Worker，再部署启用此入口的 Core。

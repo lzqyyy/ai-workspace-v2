@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.12.0
+  version: 1.13.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     All API requests are same-origin and authenticated by an HttpOnly session cookie.
@@ -830,17 +830,50 @@ paths:
         - name: Idempotency-Key
           in: header
           required: false
-          description: Repeating the same key for the same user returns the first retry run.
+          description: Repeating the same key for the same user and source Run returns the first retry run.
           schema: { type: string, minLength: 8, maxLength: 100 }
       responses:
         '202':
           description: Retry queued or the original retry run returned
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SendMessageResponse' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SendMessageResponse'
+                  - $ref: '#/components/schemas/StandaloneRunResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/conversations/{conversation_id}/runs:
+    post:
+      tags: [Conversations]
+      operationId: startRoomRun
+      description: Start a Run with a prompt stored as Run input, without creating a user chat message.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_agent_id, client_request_id, prompt]
+              properties:
+                target_agent_id: { type: string, format: uuid }
+                client_request_id: { type: string, minLength: 8, maxLength: 100 }
+                prompt: { type: string, minLength: 1, maxLength: 32000 }
+      responses:
+        '202':
+          description: Run queued or original Run returned for the same request key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StandaloneRunResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/projects/{project_id}/room-invitations:
     get:
@@ -1345,7 +1378,7 @@ components:
                   type: object
                   required: [scope, expires_at_unix_ms, active]
                   properties:
-                    scope: { type: string, enum: [doc.read, change.propose] }
+                    scope: { type: string, enum: [doc.read, change.propose, room.read] }
                     expires_at_unix_ms: { type: [integer, 'null'] }
                     active: { type: boolean }
         review_reminder_in_chat: { type: boolean }
@@ -1371,7 +1404,7 @@ components:
           enum: [invite, issue_invitation_code, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
         user_id: { type: string, format: uuid }
         agent_id: { type: string, format: uuid }
-        scope: { type: string, enum: [doc.read, change.propose] }
+        scope: { type: string, enum: [doc.read, change.propose, room.read] }
         ttl_seconds: { type: integer, minimum: 1, maximum: 31536000 }
         base_version: { type: integer, minimum: 0 }
         version: { type: integer, minimum: 1 }
@@ -1501,6 +1534,16 @@ components:
         type: { type: string, enum: [run.available] }
         occurred_at: { type: string, format: date-time }
         payload: { $ref: '#/components/schemas/ConversationRunAvailablePayload' }
+    StandaloneRunResponse:
+      type: object
+      additionalProperties: false
+      required: [run_id, status, target_agent_id, events_url, duplicate]
+      properties:
+        run_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, running, succeeded, failed, cancelled] }
+        target_agent_id: { type: string, format: uuid }
+        events_url: { type: string }
+        duplicate: { type: boolean }
     SendMessageResponse:
       type: object
       required: [message, run_id, status, target_agent_id, events_url, duplicate]

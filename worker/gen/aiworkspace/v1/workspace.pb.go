@@ -943,8 +943,10 @@ type GetExecutionContextResponse struct {
 	AgentOwnerId         string                 `protobuf:"bytes,14,opt,name=agent_owner_id,json=agentOwnerId,proto3" json:"agent_owner_id,omitempty"`
 	InitiatedByUserId    string                 `protobuf:"bytes,15,opt,name=initiated_by_user_id,json=initiatedByUserId,proto3" json:"initiated_by_user_id,omitempty"`
 	RoomTools            []string               `protobuf:"bytes,16,rep,name=room_tools,json=roomTools,proto3" json:"room_tools,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Untrusted user input for a Run without a chat trigger.
+	StandalonePrompt string `protobuf:"bytes,17,opt,name=standalone_prompt,json=standalonePrompt,proto3" json:"standalone_prompt,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *GetExecutionContextResponse) Reset() {
@@ -1089,6 +1091,13 @@ func (x *GetExecutionContextResponse) GetRoomTools() []string {
 	return nil
 }
 
+func (x *GetExecutionContextResponse) GetStandalonePrompt() string {
+	if x != nil {
+		return x.StandalonePrompt
+	}
+	return ""
+}
+
 type CallRoomToolRequest struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Meta       *RequestMeta           `protobuf:"bytes,1,opt,name=meta,proto3" json:"meta,omitempty"`
@@ -1098,6 +1107,7 @@ type CallRoomToolRequest struct {
 	Name       string                 `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
 	// JSON object. read_room_document takes {}. propose_room_document_change
 	// takes {base_version: integer, content: string}.
+	// read_recent_room_messages takes optional {limit: integer}; search_room_messages takes {query: string}.
 	ArgumentsJson string `protobuf:"bytes,6,opt,name=arguments_json,json=argumentsJson,proto3" json:"arguments_json,omitempty"`
 	// Sequential tool call number within the model loop, from 1 through 8.
 	CallIndex     int32 `protobuf:"varint,7,opt,name=call_index,json=callIndex,proto3" json:"call_index,omitempty"`
@@ -1187,6 +1197,7 @@ func (x *CallRoomToolRequest) GetCallIndex() int32 {
 type CallRoomToolResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Read returns {version, content}. Propose returns {proposal_id, status}.
+	// Message tools return {count, messages} or {count, hits}.
 	ResultJson    string `protobuf:"bytes,1,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1598,7 +1609,7 @@ const file_workspace_proto_rawDesc = "" +
 	"\vsender_type\x18\x03 \x01(\tR\n" +
 	"senderType\x12\x18\n" +
 	"\acontent\x18\x04 \x01(\tR\acontent\x12\x10\n" +
-	"\x03seq\x18\x05 \x01(\x03R\x03seq\"\xe6\x04\n" +
+	"\x03seq\x18\x05 \x01(\x03R\x03seq\"\x93\x05\n" +
 	"\x1bGetExecutionContextResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x19\n" +
@@ -1620,7 +1631,8 @@ const file_workspace_proto_rawDesc = "" +
 	"\x0eagent_owner_id\x18\x0e \x01(\tR\fagentOwnerId\x12/\n" +
 	"\x14initiated_by_user_id\x18\x0f \x01(\tR\x11initiatedByUserId\x12\x1d\n" +
 	"\n" +
-	"room_tools\x18\x10 \x03(\tR\troomTools\"\xef\x01\n" +
+	"room_tools\x18\x10 \x03(\tR\troomTools\x12+\n" +
+	"\x11standalone_prompt\x18\x11 \x01(\tR\x10standalonePrompt\"\xef\x01\n" +
 	"\x13CallRoomToolRequest\x12/\n" +
 	"\x04meta\x18\x01 \x01(\v2\x1b.aiworkspace.v1.RequestMetaR\x04meta\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x15\n" +

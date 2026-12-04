@@ -81,6 +81,8 @@ public:
                      const std::string& client_request_id, const std::string& request_id);
     Json retryRun(const std::string& user_id, const std::string& run_id, const std::string& idempotency_key,
                   const std::string& request_id);
+    Json startRoomRun(const std::string& user_id, const std::string& conversation_id, const Json& body,
+                  const std::string& request_id);
     Json cancelRun(const std::string& user_id, const std::string& run_id, const std::string& request_id);
     Json getRun(const std::string& user_id, const std::string& run_id, const std::string& request_id);
     Json listRunEvents(const std::string& user_id, const std::string& run_id, long long after_seq,
@@ -129,6 +131,8 @@ private:
     void appendRunAvailable(PgSession& session, const std::string& conversation_id, const std::string& run_id,
                             const std::string& target_agent_id, const std::string& initiated_by_user_id,
                             const std::string& status, const std::string& request_id);
+    void enqueueRun(PgSession& session, const std::string& conversation_id, const std::string& run_id,
+                    const std::string& agent_id, const std::string& user_id, const std::string& request_id);
 
     Config config_;
     Database db_;

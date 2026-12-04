@@ -141,6 +141,7 @@ public:
             response->set_project_id(result.value("project_id", "")); response->set_agent_owner_id(result.value("agent_owner_id", ""));
             response->set_initiated_by_user_id(result.value("initiated_by_user_id", ""));
             for (const auto& tool : result["room_tools"]) response->add_room_tools(tool.get<std::string>());
+            response->set_standalone_prompt(result.value("standalone_prompt", ""));
             for (const auto& item : result["messages"]) {
                 auto* message = response->add_messages();
                 message->set_message_id(item.value("message_id", "")); message->set_role(item.value("role", ""));

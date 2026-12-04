@@ -8,6 +8,8 @@ namespace {
 
 constexpr auto read_document_tool = "read_room_document";
 constexpr auto propose_document_tool = "propose_room_document_change";
+constexpr auto recent_messages_tool = "read_recent_room_messages";
+constexpr auto search_messages_tool = "search_room_messages";
 
 std::string proposal_insert(PgSession& s, const std::string& room, long long base, const std::string& content,
                             const std::string& author, std::optional<std::string> agent = {},
@@ -341,7 +343,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                 const auto agent = json_string(body, "agent_id");
                 const auto scope = json_string(body, "scope");
                 require_uuid(agent, "agent_id");
-                if (scope != "doc.read" && scope != "change.propose")
+                if (scope != "doc.read" && scope != "change.propose" && scope != "room.read")
                     throw ServiceError(400, "VALIDATION_FAILED", "unsupported Agent tool scope");
                 const auto ownership = s.query(
                     "SELECT a.owner_id::text FROM agents a JOIN project_agents pa ON pa.agent_id=a.id "
@@ -573,8 +575,15 @@ Json CoreService::roomToolNames(PgSession& s, const std::string& conversation_id
         "AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) ORDER BY g.scope",
         {conversation_id, agent_id});
     Json tools = Json::array();
-    for (int i = 0; i < grants.rows(); ++i)
-        tools.push_back(grants.get(i, 0) == "doc.read" ? read_document_tool : propose_document_tool);
+    for (int i = 0; i < grants.rows(); ++i) {
+        const auto scope = grants.get(i, 0);
+        if (scope == "doc.read") tools.push_back(read_document_tool);
+        else if (scope == "change.propose") tools.push_back(propose_document_tool);
+        else if (scope == "room.read") {
+            tools.push_back(recent_messages_tool);
+            tools.push_back(search_messages_tool);
+        }
+    }
     return tools;
 }
 
@@ -584,15 +593,25 @@ Json CoreService::callRoomTool(const std::string& job_id, const std::string& run
 {
     require_uuid(job_id, "job_id");
     require_uuid(run_id, "run_id");
-    const bool read = name == read_document_tool;
-    if ((!read && name != propose_document_tool) || index < 1 || index > 8 || arguments.size() > 256000)
+    const bool document = name == read_document_tool;
+    const bool recent = name == recent_messages_tool;
+    const bool search = name == search_messages_tool;
+    const bool propose = name == propose_document_tool;
+    if ((!document && !recent && !search && !propose) || index < 1 || index > 8 || arguments.size() > 256000)
         throw ServiceError(400, "VALIDATION_FAILED", "invalid room tool request");
     auto args = Json::parse(arguments, nullptr, false);
     if (!args.is_object()) throw ServiceError(400, "VALIDATION_FAILED", "tool arguments must be a JSON object");
-    if (read) require_allowed_fields(args, {});
-    else require_allowed_fields(args, {"base_version", "content"});
-    const auto base = read ? 0 : document_version(args, "base_version");
-    const auto content = read ? "" : document_content(args);
+    if (recent) require_allowed_fields(args, {"limit"});
+    else if (search) require_allowed_fields(args, {"query"});
+    else if (propose) require_allowed_fields(args, {"base_version", "content"});
+    else require_allowed_fields(args, {});
+    const auto limit = recent && args.contains("limit") ? document_version(args, "limit") : 20;
+    if (limit < 1 || limit > 50) throw ServiceError(400, "VALIDATION_FAILED", "limit must be between 1 and 50");
+    const auto query = search ? trim(json_string(args, "query")) : "";
+    if (search && (query.empty() || utf8_codepoint_length(query) > 128 || query.find('\0') != std::string::npos))
+        throw ServiceError(400, "VALIDATION_FAILED", "query must contain 1-128 characters without NUL");
+    const auto base = propose ? document_version(args, "base_version") : 0;
+    const auto content = propose ? document_content(args) : "";
     auto s = db_.session();
     auto target = s.query(
         "SELECT c.project_id::text,c.id::text,r.agent_id::text,a.owner_id::text,r.initiated_by_user_id::text "
@@ -607,12 +626,13 @@ Json CoreService::callRoomTool(const std::string& job_id, const std::string& run
     s.begin();
     try {
         // Match room writes: project before Run/Job locks. Recheck the lease after waiting.
-        const auto permission = read ? "room.read" : "room.write";
+        const auto permission = propose ? "room.write" : "room.read";
         requireRoomRole(s, project, room, initiator, true, permission, request_id);
         if (owner != initiator) requireRoomRole(s, project, room, owner, false, permission, request_id);
         requireProjectAgent(s, project, agent, owner, permission, request_id, room);
         auto lease = s.query(
-            "SELECT r.cancel_requested FROM jobs j JOIN runs r ON r.id=j.run_id "
+            "SELECT r.cancel_requested,COALESCE(r.context_end_seq,trigger.seq)::text "
+            "FROM jobs j JOIN runs r ON r.id=j.run_id LEFT JOIN messages trigger ON trigger.id=r.trigger_message_id "
             "WHERE j.id=$1 AND r.id=$2 AND j.lease_token=$3 AND j.status='running' "
             "AND j.lease_until>clock_timestamp() AND r.status='running' FOR UPDATE OF j,r",
             {job_id, run_id, lease_token});
@@ -622,11 +642,29 @@ Json CoreService::callRoomTool(const std::string& job_id, const std::string& run
         if (std::find(tools.begin(), tools.end(), name) == tools.end())
             throw ServiceError(403, "FORBIDDEN", "Agent tool is not authorized in this room");
         Json result;
-        if (read) {
-            auto document = s.query("SELECT version::text,content FROM conversation_document_versions "
+        if (recent || search) {
+            const std::string history =
+                "FROM messages WHERE conversation_id=$1 AND seq<=$2 AND status='completed' AND review_proposal_id IS NULL "
+                "ORDER BY seq DESC";
+            // ponytail: bound literal search to the latest 2000 messages. Add indexed search if deeper history is needed.
+            const auto messages = recent
+                ? s.query("SELECT seq::text,sender_type,left(content,1000) FROM "
+                          "(SELECT seq,sender_type,content " + history + " LIMIT $3) m ORDER BY seq",
+                          {room, lease.get(0, 1), std::to_string(limit)})
+                : s.query("SELECT seq::text,sender_type,substring(content FROM greatest(1,strpos(content,$3)-80) FOR 300) FROM "
+                          "(SELECT seq,sender_type,content " + history + " LIMIT 2000) m "
+                          "WHERE strpos(content,$3)>0 ORDER BY seq DESC LIMIT 20",
+                          {room, lease.get(0, 1), query});
+            Json items = Json::array();
+            for (int row = 0; row < messages.rows(); ++row)
+                items.push_back({{"seq", std::stoll(messages.get(row, 0))}, {"sender_type", messages.get(row, 1)},
+                                 {"content", messages.get(row, 2)}});
+            result = {{"count", messages.rows()}, {recent ? "messages" : "hits", items}};
+        } else if (document) {
+            auto doc = s.query("SELECT version::text,content FROM conversation_document_versions "
                                     "WHERE conversation_id=$1 ORDER BY version DESC LIMIT 1", {room});
-            result = {{"version", document.rows() ? std::stoll(document.get(0, 0)) : 0LL},
-                      {"content", document.rows() ? document.get(0, 1) : ""}};
+            result = {{"version", doc.rows() ? std::stoll(doc.get(0, 0)) : 0LL},
+                      {"content", doc.rows() ? doc.get(0, 1) : ""}};
         } else {
             auto prior = s.query(
                 "SELECT id::text,status,(base_version=$3 AND content=$4) FROM conversation_proposals "

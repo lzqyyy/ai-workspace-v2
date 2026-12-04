@@ -132,5 +132,13 @@ def main():
     retry_other_events=demo.events(retried_other['run_id']);assert retry_other_events[-1]['type']=='message.completed',retry_other_events[-1]
     retried_again=demo.request('POST',f'/api/v1/runs/{cancel_run_id}/retry',headers={'Idempotency-Key':retry_key});assert retried_again['run_id']==retried['run_id'] and retried_again['duplicate'] is True
     after_retry=demo.request('GET',f'/api/v1/conversations/{cid}/messages')['items'];assert all(any(item['sender_type']=='agent' and item['run_id']==retry_run_id for item in after_retry) for retry_run_id in (retried['run_id'],retried_other['run_id']));trigger_messages=[item for item in after_retry if item['sender_type']=='user' and item['content']=='这条消息将被立即取消'];assert len(trigger_messages)==1 and trigger_messages[0]['run_id']==retried_other['run_id'],trigger_messages
-    print(json.dumps({'status':'PASS','user':user['username'],'conversation_id':cid,'first_run_id':run_id,'event_count':len(events),'validation_types':'PASS','unknown_fields_and_lengths':'PASS','unicode_codepoint_validation':'PASS','concurrent_send_idempotency':'PASS','duplicate_callback':'PASS','sse_replay':'PASS','cross_user_denied':'PASS','message_pagination':'PASS','retry_idempotency':'PASS','cancel_and_retry':'PASS'},ensure_ascii=False));return 0
+    prompt = 'Use the separate prompt'
+    standalone = demo.request('POST', f'/api/v1/conversations/{cid}/runs',
+                              {'prompt': prompt, 'target_agent_id': agent['id'], 'client_request_id': str(uuid.uuid4())})
+    assert 'message' not in standalone
+    assert_event_contract(demo.events(standalone['run_id']))
+    history = demo.request('GET', f'/api/v1/conversations/{cid}/messages')['items']
+    assert len(history) == len(after_retry) + 1
+    assert history[-1]['sender_type'] == 'agent' and prompt in history[-1]['content']
+    print(json.dumps({'status':'PASS','user':user['username'],'conversation_id':cid,'first_run_id':run_id,'event_count':len(events),'validation_types':'PASS','unknown_fields_and_lengths':'PASS','unicode_codepoint_validation':'PASS','concurrent_send_idempotency':'PASS','duplicate_callback':'PASS','sse_replay':'PASS','cross_user_denied':'PASS','message_pagination':'PASS','retry_idempotency':'PASS','cancel_and_retry':'PASS','standalone_run':'PASS'},ensure_ascii=False));return 0
 if __name__=='__main__':sys.exit(main())

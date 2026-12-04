@@ -284,7 +284,8 @@ bool project_role_allows(std::string_view role, std::string_view action)
         mask = 0b001;
     } else if (action == "project.agent.add" || action == "project.agent.remove" ||
                action == "conversation.create" || action == "message.send" ||
-               action == "run.retry" || action == "run.cancel" || action == "agent.use" || action == "room.write") {
+               action == "run.start" || action == "run.retry" || action == "run.cancel" ||
+               action == "agent.use" || action == "room.write") {
         mask = 0b011;
     }
     const unsigned role_bit = role == "owner" ? 0b001 : role == "editor" ? 0b010 : role == "viewer" ? 0b100 : 0;
@@ -1307,7 +1308,6 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
 
         const std::string message_id = uuid4();
         const std::string run_id = uuid4();
-        const std::string job_id = uuid4();
         auto msg = s.query(
             "INSERT INTO messages(id,conversation_id,sender_type,sender_id,role,content,status,client_request_id) "
             "VALUES($1,$2,'user',$3,'user',$4,'completed',$5) "
@@ -1328,9 +1328,7 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
                 "VALUES($1,$2,$3,$4,$5,'queued',$6)",
                 {run_id, conversation_id, target_agent_id, message_id, provider_id, user_id});
         s.query("UPDATE messages SET run_id=$1 WHERE id=$2", {run_id, message_id});
-        s.query("INSERT INTO jobs(id,run_id,status) VALUES($1,$2,'queued')", {job_id, run_id});
-        appendRunAvailable(s, conversation_id, run_id, target_agent_id, user_id, "queued", request_id);
-        s.query("UPDATE conversations SET updated_at=now() WHERE id=$1", {conversation_id});
+        enqueueRun(s, conversation_id, run_id, target_agent_id, user_id, request_id);
         audit(s, "user", user_id, "message.send", "run", run_id, "success", request_id,
               {{"conversation_id", conversation_id}, {"agent_id", target_agent_id}, {"role", role},
                {"initiated_by_user_id", user_id}});
@@ -1343,6 +1341,70 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
         return {{"message", message}, {"run_id", run_id}, {"status", "queued"},
                 {"target_agent_id", target_agent_id},
                 {"events_url", "/api/v1/runs/" + run_id + "/events"}, {"duplicate", false}};
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+void CoreService::enqueueRun(PgSession& s, const std::string& conversation_id, const std::string& run_id,
+                              const std::string& agent_id, const std::string& user_id, const std::string& request_id)
+{
+    s.query("INSERT INTO jobs(id,run_id,status) VALUES($1,$2,'queued')", {uuid4(), run_id});
+    appendRunAvailable(s, conversation_id, run_id, agent_id, user_id, "queued", request_id);
+    s.query("UPDATE conversations SET updated_at=now() WHERE id=$1", {conversation_id});
+}
+
+Json CoreService::startRoomRun(const std::string& user_id, const std::string& conversation_id,
+                               const Json& body, const std::string& request_id)
+{
+    require_uuid(conversation_id, "conversation_id");
+    require_allowed_fields(body, {"target_agent_id", "client_request_id", "prompt"});
+    const auto agent = json_string(body, "target_agent_id");
+    const auto key = json_string(body, "client_request_id");
+    const auto prompt = json_string(body, "prompt");
+    require_uuid(agent, "target_agent_id");
+    require_text(prompt, "prompt", 32000);
+    require_text(key, "client_request_id", 100);
+    if (utf8_codepoint_length(key) < 8 || key.find('\0') != std::string::npos || prompt.find('\0') != std::string::npos)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid Run prompt or client_request_id");
+    auto s = db_.session();
+    s.begin();
+    try {
+        const auto room = s.query("SELECT project_id::text FROM conversations WHERE id=$1", {conversation_id});
+        if (room.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+        const auto project = room.get(0, 0);
+        requireRoomRole(s, project, conversation_id, user_id, true, "run.start", request_id);
+        require_active_project(s, project);
+        const auto status = s.query("SELECT status FROM conversations WHERE id=$1 FOR UPDATE", {conversation_id});
+        if (status.rows() != 1 || status.get(0, 0) != "active")
+            throw ServiceError(409, "CONFLICT", "conversation is archived");
+        auto response = [](const std::string& id, const std::string& state, const std::string& target, bool duplicate) {
+            return Json{{"run_id", id}, {"status", state}, {"target_agent_id", target}, {"duplicate", duplicate},
+                        {"events_url", "/api/v1/runs/" + id + "/events"}};
+        };
+        const auto existing = s.query(
+            "SELECT id::text,status,agent_id::text FROM runs "
+            "WHERE conversation_id=$1 AND initiated_by_user_id=$2 AND standalone_request_id=$3",
+            {conversation_id, user_id, key});
+        if (existing.rows()) {
+            s.commit();
+            return response(existing.get(0, 0), existing.get(0, 1), existing.get(0, 2), true);
+        }
+        const auto provider = requireProjectAgent(s, project, agent, user_id, "run.start", request_id, conversation_id);
+        const auto active = s.query(
+            "SELECT 1 FROM runs WHERE conversation_id=$1 AND status IN ('queued','running') LIMIT 1", {conversation_id});
+        if (active.rows()) throw ServiceError(409, "CONFLICT", "conversation already has an active run");
+        const auto id = uuid4();
+        s.query("INSERT INTO runs(id,conversation_id,agent_id,model_provider_id,initiated_by_user_id,"
+                "standalone_request_id,standalone_prompt,context_end_seq) "
+                "VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=$2))",
+                {id, conversation_id, agent, provider, user_id, key, prompt});
+        enqueueRun(s, conversation_id, id, agent, user_id, request_id);
+        audit(s, "user", user_id, "run.start", "run", id, "success", request_id,
+              {{"conversation_id", conversation_id}, {"agent_id", agent}, {"initiated_by_user_id", user_id}});
+        s.commit();
+        return response(id, "queued", agent, false);
     } catch (...) {
         s.rollback();
         throw;
@@ -1392,25 +1454,28 @@ Json CoreService::retryRun(const std::string& user_id, const std::string& run_id
             throw ServiceError(403, "FORBIDDEN", "editors may only retry their own runs");
         }
 
+        auto add_message = [&](PgSession& session, Json response, const std::string& message_id) {
+            if (message_id.empty()) return response;
+            auto message = session.query(std::string("SELECT ") + kMessageColumns +
+                                         " FROM messages m WHERE m.id=$1", {message_id});
+            if (message.rows() != 1)
+                throw ServiceError(500, "INTERNAL", "retry source message is unavailable", true);
+            response["message"] = message_json(message, 0);
+            response["message"]["run_id"] = response["run_id"];
+            return response;
+        };
         auto duplicate_response = [&](PgSession& session) {
             auto existing = session.query(
                 "SELECT r.id::text,r.status,r.trigger_message_id::text,r.agent_id::text FROM retry_idempotency i "
                 "JOIN runs r ON r.id=i.run_id "
-                "WHERE i.user_id=$1 AND i.operation='retry_run' AND i.key=$2",
-                {user_id, idempotency_key});
+                "WHERE i.user_id=$1 AND i.operation='retry_run' AND i.key=$2 AND i.source_run_id=$3",
+                {user_id, idempotency_key, run_id});
             if (existing.rows() != 1)
                 throw ServiceError(409, "CONFLICT", "idempotency key is already in use");
-            auto msg = session.query(std::string("SELECT ") + kMessageColumns +
-                                         " FROM messages m WHERE m.id=$1",
-                                     {existing.get(0, 2)});
-            if (msg.rows() != 1)
-                throw ServiceError(500, "INTERNAL", "retry source message is unavailable", true);
-            Json message = message_json(msg, 0);
-            message["run_id"] = existing.get(0, 0);
-            return Json{{"message", message}, {"run_id", existing.get(0, 0)}, {"status", existing.get(0, 1)},
+            return add_message(session, Json{{"run_id", existing.get(0, 0)}, {"status", existing.get(0, 1)},
                         {"target_agent_id", existing.get(0, 3)},
                         {"events_url", "/api/v1/runs/" + existing.get(0, 0) + "/events"},
-                        {"duplicate", true}};
+                        {"duplicate", true}}, existing.get(0, 2));
         };
 
         if (!idempotency_key.empty()) {
@@ -1435,13 +1500,13 @@ Json CoreService::retryRun(const std::string& user_id, const std::string& run_id
             throw ServiceError(409, "CONFLICT", "conversation already has an active run");
 
         const std::string new_run_id = uuid4();
-        const std::string job_id = uuid4();
-        s.query("INSERT INTO runs(id,conversation_id,agent_id,trigger_message_id,model_provider_id,status,initiated_by_user_id) "
-                "VALUES($1,$2,$3,$4,$5,'queued',$6)",
-                {new_run_id, conversation_id, old.get(0, 0), old.get(0, 2), provider_id, user_id});
-        s.query("UPDATE messages SET run_id=$1 WHERE id=$2", {new_run_id, old.get(0, 2)});
-        s.query("INSERT INTO jobs(id,run_id,status) VALUES($1,$2,'queued')", {job_id, new_run_id});
-        appendRunAvailable(s, conversation_id, new_run_id, old.get(0, 0), user_id, "queued", request_id);
+        s.query("INSERT INTO runs(id,conversation_id,agent_id,trigger_message_id,model_provider_id,initiated_by_user_id,"
+                "standalone_prompt,context_end_seq) "
+                "SELECT $1,conversation_id,agent_id,trigger_message_id,$2,$3,standalone_prompt,context_end_seq FROM runs WHERE id=$4",
+                {new_run_id, provider_id, user_id, run_id});
+        if (!old.is_null(0, 2))
+            s.query("UPDATE messages SET run_id=$1 WHERE id=$2", {new_run_id, old.get(0, 2)});
+        enqueueRun(s, conversation_id, new_run_id, old.get(0, 0), user_id, request_id);
         if (!idempotency_key.empty()) {
             auto claimed = s.query(
                 "INSERT INTO retry_idempotency(user_id,operation,key,run_id,source_run_id) "
@@ -1453,18 +1518,15 @@ Json CoreService::retryRun(const std::string& user_id, const std::string& run_id
                 return duplicate_response(s);
             }
         }
-        s.query("UPDATE conversations SET updated_at=now() WHERE id=$1", {conversation_id});
         audit(s, "user", user_id, "run.retry", "run", new_run_id, "success", request_id,
               {{"source_run_id", run_id}, {"conversation_id", conversation_id},
                {"agent_id", old.get(0, 0)}, {"role", role}, {"initiated_by_user_id", user_id}});
-        auto msg = s.query(std::string("SELECT ") + kMessageColumns + " FROM messages m WHERE m.id=$1",
-                           {old.get(0, 2)});
+        auto result = add_message(s, {{"run_id", new_run_id}, {"status", "queued"},
+                                     {"target_agent_id", old.get(0, 0)},
+                                     {"events_url", "/api/v1/runs/" + new_run_id + "/events"}, {"duplicate", false}},
+                                  old.get(0, 2));
         s.commit();
-        Json message = message_json(msg, 0);
-        message["run_id"] = new_run_id;
-        return {{"message", message}, {"run_id", new_run_id}, {"status", "queued"},
-                {"target_agent_id", old.get(0, 0)},
-                {"events_url", "/api/v1/runs/" + new_run_id + "/events"}, {"duplicate", false}};
+        return result;
     } catch (...) {
         s.rollback();
         throw;
@@ -1690,7 +1752,8 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
         "SELECT r.agent_id::text,r.conversation_id::text,a.system_prompt,p.provider_type,p.model_name,"
         "COALESCE(p.base_url,''),COALESCE(p.secret_ref,''),r.trigger_message_id::text,"
         "(extract(epoch FROM j.lease_until)*1000)::bigint::text,j.attempt_count,j.max_attempts,"
-        "c.project_id::text,a.owner_id::text,r.initiated_by_user_id::text,r.cancel_requested "
+        "c.project_id::text,a.owner_id::text,r.initiated_by_user_id::text,r.cancel_requested,"
+        "COALESCE(r.standalone_prompt,''),COALESCE(r.context_end_seq,0)::text "
         "FROM jobs j JOIN runs r ON r.id=j.run_id JOIN conversations c ON c.id=r.conversation_id "
         "JOIN agents a ON a.id=r.agent_id "
         "JOIN model_providers p ON p.id=r.model_provider_id WHERE j.id=$1 AND r.id=$2 "
@@ -1704,10 +1767,11 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
     if (r.get(0, 14) == "t") throw ServiceError(409, "RUN_CANCELLED", "run cancellation requested");
     auto history = s.query(
         "SELECT m.id::text,m.role,m.sender_type,m.content,m.seq::text FROM messages m "
-        "JOIN messages trigger ON trigger.id=$2 WHERE m.conversation_id=$1 AND m.seq<=trigger.seq "
+        "LEFT JOIN messages trigger ON trigger.id=NULLIF($2,'')::uuid "
+        "WHERE m.conversation_id=$1 AND m.seq<=COALESCE(trigger.seq,$4::bigint) "
         "AND m.status='completed' AND m.review_proposal_id IS NULL "
-        "AND (m.run_id IS NULL OR m.run_id<>$3 OR m.id=$2) ORDER BY m.seq",
-        {r.get(0, 1), r.get(0, 7), run_id});
+        "AND (m.run_id IS NULL OR m.run_id<>$3 OR m.id=trigger.id) ORDER BY m.seq",
+        {r.get(0, 1), r.get(0, 7), run_id, r.get(0, 16)});
     auto next = s.query("SELECT COALESCE(MAX(seq),0)+1 FROM run_events WHERE run_id=$1", {run_id});
     Json messages = Json::array();
     for (int row = 0; row < history.rows(); ++row) {
@@ -1721,7 +1785,8 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
             {"base_url", r.get(0, 5)}, {"secret_ref", r.get(0, 6)}, {"messages", messages},
             {"next_event_seq", std::stoll(next.get(0, 0))}, {"lease_expires_at_unix_ms", std::stoll(r.get(0, 8))},
             {"project_id", r.get(0, 11)}, {"agent_owner_id", r.get(0, 12)},
-            {"initiated_by_user_id", r.get(0, 13)}, {"room_tools", roomToolNames(s, r.get(0, 1), r.get(0, 0))}};
+            {"initiated_by_user_id", r.get(0, 13)}, {"room_tools", roomToolNames(s, r.get(0, 1), r.get(0, 0))},
+            {"standalone_prompt", r.get(0, 15)}};
 }
 Json CoreService::heartbeat(const std::string& job_id, const std::string& run_id,
                             const std::string& lease_token, int lease_seconds, const std::string&)

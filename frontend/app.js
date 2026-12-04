@@ -143,6 +143,7 @@ function applyPermissions() {
   els.agentSelect.disabled = !hasProject || !hasAgents || archived;
   els.messageInput.disabled = !canWrite() || !hasConversation || locked;
   els.sendButton.disabled = !canWrite() || !hasConversation || locked || !state.targetAgentId;
+  if ($('start-run-button')) $('start-run-button').disabled = els.sendButton.disabled;
   els.cancelButton.classList.toggle('hidden', !canCancelRun());
   els.cancelButton.disabled = state.cancelling;
   els.retryButton.classList.toggle('hidden', !state.retryVisible);
@@ -544,18 +545,24 @@ async function handleConversationEvent(event, conversationId) {
 }
 async function sendMessage(event) {
   event?.preventDefault(); const content = els.messageInput.value.trim();
-  if (!content || !state.activeConversation || state.run || !canWrite() || !state.targetAgentId) return;
+  if (!content || !state.activeConversation || state.run || state.sending || !canWrite() || !state.targetAgentId) return;
+  const standalone = event?.submitter?.id === 'start-run-button';
+  const conversationId = state.activeConversation.id;
+  const targetAgentId = state.targetAgentId;
   clearError(); setSending(true); setRunState('active', '正在创建 Run'); const requestId = `web-${uuid()}`;
   try {
-    const response = await api(`/api/v1/conversations/${encodeURIComponent(state.activeConversation.id)}/messages`, {
+    const response = await api(`/api/v1/conversations/${encodeURIComponent(conversationId)}/${standalone ? 'runs' : 'messages'}`, {
       method: 'POST', requestId, headers: {'Idempotency-Key': requestId},
-      body: JSON.stringify({content, client_request_id: requestId, target_agent_id: state.targetAgentId})
+      body: JSON.stringify({[standalone ? 'prompt' : 'content']: content, client_request_id: requestId, target_agent_id: targetAgentId})
     });
+    if (state.activeConversation?.id !== conversationId) return;
     els.messageInput.value = ''; els.messageInput.style.height = 'auto';
-    dispatch({type:'messages.upsert', message:response.message});
+    if (response.message) dispatch({type:'messages.upsert', message:response.message});
     renderMessages(); state.lastRunOwnerId = state.user.id;
-    beginRun(response.run_id, state.activeConversation.id, 0, '', state.user.id, response.target_agent_id || state.targetAgentId);
+    if (state.run?.runId !== response.run_id)
+      beginRun(response.run_id, conversationId, 0, '', state.user.id, response.target_agent_id || targetAgentId);
   } catch (error) {
+    if (state.activeConversation?.id !== conversationId) return;
     state.sending = false; setRunState('error', error.status === 409 ? '运行冲突' : '创建失败');
     setError(error.status === 409 ? '当前共享会话已有运行中的任务，请等待完成后再发送。' : error.message, error.retryable);
     await loadMessages(false);
@@ -750,8 +757,8 @@ async function openRoomWorkspace(conversation = null) {
       digest.append(refresh, output);
     }
     if (data.tool_agents?.length) {
-      const tools = roomSection(root, 'Agent 文档工具委托');
-      const scopes = [['doc.read', '读取共享文档'], ['change.propose', '提交变更审阅']];
+      const tools = roomSection(root, 'Agent 房间工具委托');
+      const scopes = [['doc.read', '读取共享文档'], ['change.propose', '提交变更审阅'], ['room.read', '查阅与搜索房间消息']];
       for (const agent of data.tool_agents) {
         tools.append(roomElement('h4', agent.name));
         for (const [scope, label] of scopes) {
@@ -973,7 +980,7 @@ async function retryRun() {
   state.retrying = true; els.retryButton.disabled = true; clearError(); setRunState('active', '正在重试'); setSending(true);
   try {
     const response = await api(`/api/v1/runs/${encodeURIComponent(state.lastRunId)}/retry`, {method: 'POST', headers: {'Idempotency-Key': `retry-${uuid()}`}});
-    dispatch({type:'messages.upsert', message:response.message});
+    if (response.message) dispatch({type:'messages.upsert', message:response.message});
     renderMessages(); state.lastRunOwnerId = state.user.id;
     beginRun(response.run_id, state.activeConversation.id, 0, '', state.user.id, response.target_agent_id || response.message?.target_agent_id || state.targetAgentId);
   } catch (error) { state.sending = false; setRunState('error', '重试失败'); setError(error.message, error.retryable); }

@@ -371,6 +371,17 @@ void Api::registerRoutes()
                 return service_.redeemRoomInvitationCode(s.user_id, id, parse_body(req), rid);
             });
         }, {Get, Post});
+    app.registerHandler("/api/v1/conversations/{1}/runs",
+        [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
+            run_json(req, cb, true, [this, req, id](const AuthSession& s, const std::string& rid) {
+                enforce_origin(req);
+                const auto body = parse_body(req);
+                const auto header = idempotency_key(req);
+                if (!header.empty() && header != json_string(body, "client_request_id"))
+                    throw ServiceError(400, "VALIDATION_FAILED", "Idempotency-Key must match client_request_id");
+                return service_.startRoomRun(s.user_id, id, body, rid);
+            }, 202);
+        }, {Post});
     app.registerHandler("/api/v1/projects/{1}/room-plugins",
         [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
             run_json(req, cb, true, [this, id](const AuthSession& s, const std::string& rid) {

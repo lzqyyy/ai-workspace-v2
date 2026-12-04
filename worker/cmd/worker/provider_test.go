@@ -13,6 +13,21 @@ import (
 	pb "ai-workspace-v2/worker/gen/aiworkspace/v1"
 )
 
+func TestStandalonePromptFollowsHistoryAndRoomToolsAreExplicit(t *testing.T) {
+	exec := &pb.GetExecutionContextResponse{
+		StandalonePrompt: "Separate run input",
+		Messages:         []*pb.ConversationMessage{{Role: "user", Content: "Earlier chat"}},
+	}
+	messages := buildOpenAIMessages(exec)
+	if len(messages) != 3 || messages[2].Role != "user" || messages[2].Content != exec.StandalonePrompt {
+		t.Fatalf("wrong standalone execution messages: %#v", messages)
+	}
+	definitions, allowed := roomToolDefinitions([]string{"read_recent_room_messages", "search_room_messages", "unknown_tool"})
+	if len(definitions) != 2 || !allowed["read_recent_room_messages"] || !allowed["search_room_messages"] || allowed["unknown_tool"] {
+		t.Fatalf("wrong room tool allowlist: %#v", allowed)
+	}
+}
+
 type providerRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f providerRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {

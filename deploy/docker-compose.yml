@@ -34,6 +34,7 @@ services:
       FRONTEND_DIR: /app/frontend
       MIGRATIONS_DIR: /app/migrations
       APP_ORIGIN: "${APP_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}"
+      TRUSTED_LOGIN_PROXIES: "${TRUSTED_LOGIN_PROXIES:-}"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
       - "8080:8080"

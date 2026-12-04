@@ -52,6 +52,12 @@ Core 启动并完成迁移后，从已有容器执行运维命令。密码经掩
 
 账号使用现有登录入口。项目成员资格由既有入组流程授予，房间管理者可再为项目成员签发房间邀请码。历史 demo 账号仍只供本地验收。
 
+### 反代下登录限流
+
+`TRUSTED_LOGIN_PROXIES` 默认为空，Core 按 TCP 连接来源分配登录额度。使用反代时可填入 Core 直接看到的代理 IP，多个地址用逗号分隔。配置了可信对端后，Core 使用 `X-Forwarded-For` 最后一项的合法 IPv4 或 IPv6 地址。缺失或格式错误时回退到连接来源。
+
+可信反代必须覆盖 `X-Forwarded-For`，例如在 Nginx 中配置 `proxy_set_header X-Forwarded-For $remote_addr;`，或把经过验证的连接来源追加到末尾。仅信任专用于反代的地址，并通过内网或访问控制限制直连 Core。多级代理由直接连接 Core 的反代负责把确认后的客户端 IP 置于末尾。
+
 ## 3. 迁移
 
 - Core 启动时按文件名顺序执行 `db/migrations/*.sql`。

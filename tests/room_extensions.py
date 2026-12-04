@@ -63,7 +63,10 @@ def main():
     action(editor, "accept_invitation")
     assert editor.request("GET", workspace)["document"]["version"] == 0
     run_id = send(owner, private["id"], agent["id"], "private message", str(uuid.uuid4()))["run_id"]
-    private_event = read_conversation_events(editor, private["id"])[0]
+    room_events = read_conversation_events(editor, private["id"], limit=3)
+    assert [event["type"] for event in room_events] == ["room.workspace.changed", "room.workspace.changed", "run.available"]
+    assert all(event["payload"] == {} for event in room_events[:2])
+    private_event = room_events[-1]
     assert private_event["payload"]["run_id"] == run_id
     for _ in range(40):
         run = editor.request("GET", f"/api/v1/runs/{run_id}")
@@ -125,7 +128,7 @@ def main():
     action(owner, "grant_plugin", plugin_id="doc-stats", user_id=editor_user["id"])
     opened = threading.Event()
     with ThreadPoolExecutor(max_workers=1) as executor:
-        watching = executor.submit(read_conversation_events, editor, private["id"], private_event["seq"], 1, 8, opened)
+        watching = executor.submit(read_conversation_events, editor, private["id"], 1_000_000, 1, 8, opened)
         assert opened.wait(5), "private room stream did not open"
         action(owner, "revoke_invitation", user_id=editor_user["id"])
         assert watching.result(timeout=8) == [], "revoked room subscription should close"
@@ -136,11 +139,11 @@ def main():
     action(owner, "invite", user_id=editor_user["id"])
     action(editor, "accept_invitation")
     expect_error(editor, "POST", workspace, 403, "FORBIDDEN", {"action": "invoke_doc_stats"})
-    streams = ((f"{room}/events", private_event["seq"]), (f"/api/v1/runs/{run_id}/events", 1_000_000))
+    streams = (f"{room}/events", f"/api/v1/runs/{run_id}/events")
     stream_ready = [threading.Event() for _ in streams]
     with ThreadPoolExecutor(max_workers=len(streams)) as executor:
-        watches = [executor.submit(read_live_events, editor, path, after, 1, 8, ready)
-                   for (path, after), ready in zip(streams, stream_ready)]
+        watches = [executor.submit(read_live_events, editor, path, 1_000_000, 1, 8, ready)
+                   for path, ready in zip(streams, stream_ready)]
         assert all(ready.wait(5) for ready in stream_ready), "session test streams did not open"
         editor.request("POST", "/api/v1/auth/logout")
         assert all(watch.result(timeout=8) == [] for watch in watches), "logged-out session streams should close"

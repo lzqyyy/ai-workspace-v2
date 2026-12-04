@@ -487,12 +487,18 @@ function connectConversationStream() {
   const after = savedCursor > 0 ? `&after=${savedCursor}` : '';
   const source = new EventSource(`/api/v1/conversations/${encodeURIComponent(conversation.id)}/events?request_id=${encodeURIComponent(requestId)}${after}`);
   state.conversationEventSource = source;
-  source.onopen = () => { if (state.activeConversation?.id === conversation.id && state.conversationEventSource === source) state.conversationStreamOpen = true; };
+  source.onopen = () => {
+    if (state.activeConversation?.id !== conversation.id || state.conversationEventSource !== source) return;
+    state.conversationStreamOpen = true;
+    queueRoomWorkspaceRefresh(conversation.id);
+  };
   source.addEventListener('run.available', (event) => handleConversationEvent(event, conversation.id));
+  source.addEventListener('room.workspace.changed', (event) => handleConversationEvent(event, conversation.id));
   source.onerror = () => {
     if (state.activeConversation?.id !== conversation.id || state.conversationEventSource !== source) return;
     state.conversationStreamOpen = false;
     if (source.readyState === 2) {
+      queueRoomWorkspaceRefresh(conversation.id);
       source.close(); state.conversationEventSource = null;
       setTimeout(() => { if (state.activeConversation?.id === conversation.id && !state.conversationEventSource && state.conversationEventResyncingId !== conversation.id) connectConversationStream(); }, 1800);
     }
@@ -509,6 +515,7 @@ async function recoverConversationGap(seq) {
     dispatch({type:'messages.snapshot', items: snapshot});
     await discoverRunFromMessages();
     renderMessages();
+    queueRoomWorkspaceRefresh(conversationId);
     dispatch({type:'conversationCursor.set', cursor:seq, trusted:true});
     localStorage.setItem(conversationCursorKey(conversationId), String(seq));
     if (state.conversationEventResyncingId === conversationId) state.conversationEventResyncingId = null;
@@ -530,6 +537,10 @@ async function handleConversationEvent(event, conversationId) {
   }
   dispatch({type:'conversationCursor.set', cursor:seq, trusted:true});
   localStorage.setItem(conversationCursorKey(conversationId), String(seq));
+  if (envelope.type === 'room.workspace.changed') {
+    queueRoomWorkspaceRefresh(conversationId);
+    return;
+  }
   const payload = envelope.payload || {};
   if (envelope.type !== 'run.available' || !payload.run_id || !payload.target_agent_id || !payload.initiated_by_user_id) return;
   if (!['queued', 'running'].includes(payload.status) || state.terminalRuns.has(payload.run_id)) return;
@@ -656,19 +667,36 @@ function roomWorkspacePath(id) {
   return `/api/v1/conversations/${encodeURIComponent(id)}/workspace`;
 }
 
-async function openRoomWorkspace(conversation = null) {
+let roomWorkspaceRefreshTimer;
+let roomWorkspaceLoad = 0;
+
+function queueRoomWorkspaceRefresh(conversationId) {
+  const dialog = $('room-workspace-dialog');
+  if (!dialog?.open || dialog.dataset.conversationId !== conversationId) return;
+  clearTimeout(roomWorkspaceRefreshTimer);
+  roomWorkspaceRefreshTimer = setTimeout(() => {
+    if (!dialog.open || dialog.dataset.conversationId !== conversationId || state.activeConversation?.id !== conversationId) return;
+    const root = $('room-workspace-content');
+    if (root.inert || root.getAttribute('aria-busy') === 'true') return queueRoomWorkspaceRefresh(conversationId);
+    void openRoomWorkspace(state.activeConversation, true);
+  }, 250);
+}
+
+async function openRoomWorkspace(conversation = null, realtime = false) {
   const project = state.project;
   if (!project) return;
   const dialog = $('room-workspace-dialog');
   const root = $('room-workspace-content');
   const errorText = $('room-workspace-error');
+  const load = ++roomWorkspaceLoad;
+  dialog.dataset.conversationId = conversation?.id || '';
   const projectPath = `/api/v1/projects/${encodeURIComponent(project.id)}`;
   const roomPath = conversation && roomWorkspacePath(conversation.id);
   const current = () => dialog.open && state.project?.id === project.id &&
     (!conversation || state.activeConversation?.id === conversation.id);
   $('room-workspace-title').textContent = conversation?.title || '房间邀请与插件';
   errorText.textContent = '';
-  root.replaceChildren();
+  if (!realtime) root.replaceChildren();
   if (!dialog.open) dialog.showModal();
   root.setAttribute('aria-busy', 'true');
   const post = async (path, action, fields = {}) => {
@@ -682,6 +710,7 @@ async function openRoomWorkspace(conversation = null) {
       if (current()) await openRoomWorkspace(conversation);
       if (current() && action === 'issue_invitation_code') {
         const label = roomElement('label', `本次邀请码 · ${new Date(result.code_expires_at).toLocaleString()} 到期`);
+        label.dataset.issuedRoomCode = '';
         const output = roomElement('input', '');
         output.readOnly = true;
         output.setAttribute('aria-label', '本次邀请码');
@@ -699,7 +728,16 @@ async function openRoomWorkspace(conversation = null) {
       api(`${projectPath}/room-plugins`),
       api(roomPath || `${projectPath}/room-invitations`)
     ]);
-    if (!current()) return;
+    if (!current() || load !== roomWorkspaceLoad) return;
+    const priorEditor = realtime && root.querySelector('textarea[data-base-version]');
+    const draft = priorEditor && priorEditor.value !== priorEditor.defaultValue
+      ? {content: priorEditor.value, baseVersion: Number(priorEditor.dataset.baseVersion)} : null;
+    const selection = priorEditor && document.activeElement === priorEditor
+      ? [priorEditor.selectionStart, priorEditor.selectionEnd] : null;
+    const auditPanel = realtime && root.querySelector('[data-room-audit]');
+    const issuedCode = realtime && root.querySelector('[data-issued-room-code]');
+    root.replaceChildren();
+    if (issuedCode) root.append(issuedCode);
     if (!conversation) {
       const inbox = roomSection(root, '待接受邀请');
       if (!data.items.length) inbox.append(roomElement('p', '暂无房间邀请', 'muted'));
@@ -797,12 +835,16 @@ async function openRoomWorkspace(conversation = null) {
     }
     const doc = roomSection(root, `共享文档 · 版本 ${data.document.version}`);
     const editor = roomElement('textarea', '');
-    editor.value = data.document.content;
+    const baseVersion = draft?.baseVersion ?? data.document.version;
+    editor.defaultValue = data.document.content;
+    editor.value = draft?.content ?? data.document.content;
+    editor.dataset.baseVersion = String(baseVersion);
     editor.rows = 8;
     editor.maxLength = 32000;
     editor.readOnly = !edit;
     editor.setAttribute('aria-label', '共享文档正文');
     doc.append(editor);
+    if (selection) { editor.focus(); editor.setSelectionRange(...selection); }
     for (const plugin of callablePlugins.filter(({handler}) => handler === 'doc-stats')) {
       const result = roomElement('p', '', 'muted');
       result.setAttribute('role', 'status');
@@ -828,9 +870,14 @@ async function openRoomWorkspace(conversation = null) {
     }
     if (edit) {
       const actions = roomElement('div', '', 'dialog-actions');
-      const change = (action) => act(action, {base_version: data.document.version, content: editor.value});
+      const change = (action) => act(action, {base_version: baseVersion, content: editor.value});
       actions.append(roomButton('提交变更审阅', () => change('propose')), roomButton('直接保存', () => change('save_document')));
       doc.append(actions);
+      if (baseVersion !== data.document.version) {
+        actions.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+        doc.append(roomElement('p', `文档已更新到版本 ${data.document.version}，已保留基于版本 ${baseVersion} 的草稿。复制需要的内容后，可载入已保存版本。`, 'muted'),
+          roomButton('载入已保存版本', () => openRoomWorkspace(conversation)));
+      }
     }
     if (data.versions.length) {
       const history = roomSection(root, '历史版本');
@@ -890,8 +937,9 @@ async function openRoomWorkspace(conversation = null) {
       }
       entry.append(roomElement('h4', '提案正文'), roomElement('pre', proposal.content, 'room-document-preview'));
       if (manage && proposal.status === 'pending') {
-        entry.append(roomButton('接受', () => act('accept_proposal', {proposal_id: proposal.id})),
-          roomButton('拒绝', () => act('reject_proposal', {proposal_id: proposal.id})));
+        if (proposal.agent_id || proposal.author_id !== state.user?.id)
+          entry.append(roomButton('接受', () => act('accept_proposal', {proposal_id: proposal.id})));
+        entry.append(roomButton('拒绝', () => act('reject_proposal', {proposal_id: proposal.id})));
       }
       review.append(entry);
     }
@@ -951,8 +999,16 @@ async function openRoomWorkspace(conversation = null) {
         grants.append(row);
       }
     }
-  } catch (error) { if (current()) errorText.textContent = error.message; }
-  finally { if (current()) root.setAttribute('aria-busy', 'false'); }
+    if (state.role === 'owner') {
+      if (auditPanel) root.append(auditPanel);
+      else appendRoomAudit(root, conversation.id);
+    }
+  } catch (error) {
+    if (!current() || load !== roomWorkspaceLoad) return;
+    if (error.status === 401 || error.status === 403) root.replaceChildren();
+    errorText.textContent = error.message;
+  }
+  finally { if (current() && load === roomWorkspaceLoad) root.setAttribute('aria-busy', 'false'); }
 }
 
 async function refreshRoomReminderBadge() {
@@ -1193,11 +1249,38 @@ async function loadAuditEvents() {
     renderAuditEvents(data.items || []);
   } catch (error) { els.settingsError.textContent = error.message; }
 }
-function renderAuditEvents(items) {
-  els.auditEvents.replaceChildren();
+function appendRoomAudit(root, conversationId) {
+  const panel = roomElement('details', '');
+  panel.dataset.roomAudit = '';
+  const status = roomElement('p', '', 'muted');
+  status.setAttribute('role', 'status');
+  const list = roomElement('div', '');
+  const refresh = roomButton('刷新审计', load);
+  panel.append(roomElement('summary', '房间审计'), status, refresh, list);
+  root.append(panel);
+  async function load() {
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    status.textContent = '正在读取房间审计…';
+    list.replaceChildren();
+    try {
+      const {items, chain} = await api(`/api/v1/conversations/${encodeURIComponent(conversationId)}/audit-events?limit=20`);
+      const reasons = {sequence_gap:'记录序号断开', hash_mismatch:'记录哈希不匹配', head_missing:'链头缺失',
+        tail_missing:'尾部记录缺失', head_mismatch:'链头与记录不匹配'};
+      status.textContent = chain.ok ? '全局审计链校验通过' : `全局审计链校验失败 · ${reasons[chain.reason] || chain.reason}` +
+        (chain.break_at_event_id ? ` · 本房间断点记录 ${chain.break_at_event_id}` : '');
+      renderAuditEvents(items || [], list);
+    } catch (error) { status.textContent = error.message; }
+    finally { refresh.disabled = false; }
+  }
+  panel.addEventListener('toggle', () => { if (panel.open && !status.textContent) void load(); });
+}
+
+function renderAuditEvents(items, root = els.auditEvents) {
+  root.replaceChildren();
   if (!items.length) {
     const empty = document.createElement('div'); empty.className = 'settings-row-main'; empty.textContent = '暂无审计记录';
-    els.auditEvents.append(empty); return;
+    root.append(empty); return;
   }
   for (const item of items) {
     const row = document.createElement('div'); row.className = 'settings-row';
@@ -1205,7 +1288,7 @@ function renderAuditEvents(items) {
     const action = document.createElement('strong'); action.textContent = item.action || 'audit';
     const metadata = Object.entries(item.metadata || {}).map(([key, value]) => `${key}=${value}`).join(' · ');
     const detail = document.createElement('small'); detail.textContent = `${item.result} · ${item.resource_type} · ${item.created_at}${metadata ? ` · ${metadata}` : ''}`;
-    main.append(action, detail); row.append(main); els.auditEvents.append(row);
+    main.append(action, detail); row.append(main); root.append(row);
   }
 }
 async function archiveCurrentProject() {

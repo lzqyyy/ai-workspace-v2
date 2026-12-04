@@ -512,9 +512,12 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
                     auto id = json_string(body, "proposal_id");
                     require_uuid(id, "proposal_id");
                     metadata["proposal_id"] = id;
-                    auto proposal = s.query("SELECT base_version::text,content,status FROM conversation_proposals "
+                    auto proposal = s.query("SELECT base_version::text,content,status,author_id::text,agent_id IS NULL "
+                                            "FROM conversation_proposals "
                                             "WHERE conversation_id=$1 AND id=$2 FOR UPDATE", {conversation_id, id});
                     if (proposal.rows() != 1) throw ServiceError(404, "NOT_FOUND", "proposal not found");
+                    if (action == "accept_proposal" && proposal.get(0, 4) == "t" && proposal.get(0, 3) == user_id)
+                        throw ServiceError(403, "FORBIDDEN", "cannot accept your own proposal");
                     if (proposal.get(0, 2) != "pending")
                         throw ServiceError(409, "CONFLICT", "proposal has already been reviewed");
                     base = std::stoll(proposal.get(0, 0));
@@ -555,6 +558,7 @@ Json CoreService::updateRoomWorkspace(const std::string& user_id, const std::str
         if (project.get(0, 0) != "active" || room.get(0, 3) != "active")
             throw ServiceError(409, "CONFLICT", "room is archived");
         audit(s, "user", user_id, "room." + action, "conversation", conversation_id, "success", request_id, metadata);
+        appendConversationEvent(s, conversation_id, "room.workspace.changed", Json::object(), request_id);
         s.commit();
         return result;
     } catch (...) {
@@ -588,6 +592,7 @@ Json CoreService::redeemRoomInvitationCode(const std::string& user_id, const std
                 "VALUES($1,$2,$3,true) ON CONFLICT (conversation_id,user_id) DO UPDATE SET accepted=true",
                 {conversation_id, project_id, user_id});
         audit(s, "user", user_id, "room.redeem_invitation_code", "conversation", conversation_id, "success", request_id);
+        appendConversationEvent(s, conversation_id, "room.workspace.changed", Json::object(), request_id);
         s.commit();
         return {{"ok", true}, {"conversation_id", conversation_id}};
     } catch (...) {
@@ -720,6 +725,7 @@ Json CoreService::callRoomTool(const std::string& job_id, const std::string& run
                 if (base != std::stoll(current.get(0, 0)))
                     throw ServiceError(409, "CONFLICT", "document version changed");
                 const auto id = proposal_insert(s, room, base, content, owner, agent, run_id, std::to_string(index));
+                appendConversationEvent(s, room, "room.workspace.changed", Json::object(), request_id);
                 result = {{"proposal_id", id}, {"status", "pending"}};
             }
             metadata["proposal_id"] = result["proposal_id"];

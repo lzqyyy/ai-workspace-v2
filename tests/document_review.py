@@ -1,6 +1,9 @@
 """Verify room-scoped statistics and review of proposals older than the version list."""
 from uuid import uuid4
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
+from conversation_realtime import read_conversation_events
 from e2e import Client, login
 from room_extensions import expect_error
 
@@ -21,8 +24,22 @@ def main():
         return client.request("POST", workspace, {"action": name, **fields})
 
     content = "# 标题\r\n正文😀\r\n- [ ] 检查\r\nTODO 待办"
-    action(owner, "save_document", base_version=0, content=content)
+    opened = Event()
+    with ThreadPoolExecutor(max_workers=1) as observers:
+        waiting = observers.submit(read_conversation_events, editor, room["id"], opened=opened)
+        assert opened.wait(5), "collaborator stream did not open"
+        action(owner, "save_document", base_version=0, content=content)
+        event, = waiting.result(timeout=8)
+    assert event["seq"] == 1 and event["type"] == "room.workspace.changed" and event["payload"] == {}
+    assert editor.request("GET", workspace)["document"]["content"] == content
+    own = action(owner, "propose", base_version=1, content="Management proposal")
+    expect_error(owner, "POST", workspace, 403, "FORBIDDEN",
+                 {"action": "accept_proposal", "proposal_id": own["id"]})
+    action(owner, "reject_proposal", proposal_id=own["id"])
     proposal = action(editor, "propose", base_version=1, content="# 新标题\n更新正文")
+    events = read_conversation_events(owner, room["id"], after=1, limit=3)
+    assert [event["seq"] for event in events] == [2, 3, 4]
+    assert all(event["type"] == "room.workspace.changed" and event["payload"] == {} for event in events)
     plugin = f"{project_url}/room-plugins/doc-stats"
     owner.request("POST", plugin, {"action": "install"})
     owner.request("POST", plugin, {"action": "enable"})

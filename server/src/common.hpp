@@ -37,6 +37,7 @@ struct Config {
     std::string frontend_dir{"frontend"};
     std::string migrations_dir{"db/migrations"};
     std::string app_origin{"http://localhost:8080,http://127.0.0.1:8080"};
+    std::string trusted_login_proxy_addresses;
     int session_ttl_seconds{604800};
     int review_reminder_age_seconds{300};
     bool cookie_secure{false};
@@ -65,6 +66,7 @@ struct Config {
         if (auto v = env("FRONTEND_DIR")) c.frontend_dir = *v;
         if (auto v = env("MIGRATIONS_DIR")) c.migrations_dir = *v;
         if (auto v = env("APP_ORIGIN")) c.app_origin = *v;
+        if (auto v = env("TRUSTED_LOGIN_PROXIES")) c.trusted_login_proxy_addresses = *v;
         if (auto v = env("SESSION_TTL_SECONDS")) c.session_ttl_seconds = std::stoi(*v);
         if (auto v = env("REVIEW_REMINDER_AGE_SECONDS")) c.review_reminder_age_seconds = std::max(0, std::stoi(*v));
         if (auto v = env("COOKIE_SECURE")) {

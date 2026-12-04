@@ -28,3 +28,5 @@
 - OpenAPI 升至 `1.1.0`；SSE 契约升至 `1.1.0`，Run SSE `1.0.0` envelope 不变。
 - 数据库迁移新增 `009_conversation_events.sql`。
 - 测试必须覆盖事件回放、viewer/非成员授权、新 Run 低延迟发现和真实目标 Agent 归属。
+
+REST 1.15.0 增加 `room.workspace.changed`，文档、提案和房间邀请等变更与事件同事务写入。事件使用同一游标并触发已打开的协作区重读快照。原事件表和 Run 事件契约继续适用。

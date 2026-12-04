@@ -1,4 +1,5 @@
 #include "http_server.hpp"
+#include "login_client_ip.hpp"
 #include <drogon/drogon.h>
 #include <atomic>
 #include <limits>
@@ -57,7 +58,8 @@ HttpResponsePtr internal_error(const std::string& rid) {
 }
 class Api {
 public:
-    Api(CoreService& service, const Config& config) : service_(service), config_(config) {}
+    Api(CoreService& service, const Config& config)
+        : service_(service), config_(config), trusted_login_proxies_(trusted_login_proxies(config.trusted_login_proxy_addresses)) {}
     void registerRoutes();
 private:
     AuthSession authenticate(const HttpRequestPtr& req) { return service_.authenticate(req->getCookie("workspace_session")); }
@@ -114,6 +116,7 @@ private:
     void registerRunRoutes();
     CoreService& service_;
     const Config& config_;
+    const std::vector<std::string> trusted_login_proxies_;
     std::shared_ptr<std::counting_semaphore<200>> stream_slots_ =
         std::make_shared<std::counting_semaphore<200>>(200);
 };
@@ -143,7 +146,8 @@ void Api::registerRoutes()
         const std::string rid = request_id_from(req->getHeader("x-request-id"));
         try {
             enforce_origin(req);
-            service_.checkRequestRate("login:" + req->peerAddr().toIp(), 8);
+            const auto client_ip = login_client_ip(req->peerAddr().toIp(), req->getHeader("x-forwarded-for"), trusted_login_proxies_);
+            service_.checkRequestRate("login:" + client_ip, 8);
             auto body = parse_body(req);
             require_allowed_fields(body, {"username", "password"});
             auto result = service_.login(json_string(body, "username"), json_string(body, "password"), required_request_id(req));

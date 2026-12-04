@@ -367,16 +367,19 @@ void CoreService::appendRunAvailable(PgSession& session, const std::string& conv
                                      const std::string& initiated_by_user_id, const std::string& status,
                                      const std::string& request_id)
 {
-    const std::string next_seq = session.query(
-        "SELECT COALESCE(MAX(seq),0)+1 FROM conversation_events WHERE conversation_id=$1",
-        {conversation_id}).get(0, 0);
+    appendConversationEvent(session, conversation_id, "run.available",
+        {{"run_id", run_id}, {"target_agent_id", target_agent_id},
+         {"initiated_by_user_id", initiated_by_user_id}, {"status", status}}, request_id);
+}
+
+void CoreService::appendConversationEvent(PgSession& session, const std::string& conversation_id,
+                                          const std::string& type, const Json& payload, const std::string& request_id)
+{
+    // All writers hold the owning project lock until commit.
     session.query(
         "INSERT INTO conversation_events(conversation_id,seq,event_type,payload_jsonb,request_id) "
-        "VALUES($1,$2,'run.available',$3::jsonb,$4)",
-        {conversation_id, next_seq,
-         Json{{"run_id", run_id}, {"target_agent_id", target_agent_id},
-              {"initiated_by_user_id", initiated_by_user_id}, {"status", status}}.dump(),
-         request_id});
+        "SELECT $1,COALESCE(MAX(seq),0)+1,$2,$3::jsonb,$4 FROM conversation_events WHERE conversation_id=$1",
+        {conversation_id, type, payload.dump(), request_id});
 }
 
 void CoreService::audit(PgSession& s, const std::string& actor_type, const std::string& actor_id,
@@ -879,7 +882,11 @@ void CoreService::removeProjectMember(const std::string& user_id, const std::str
             "DELETE FROM project_agents pa USING agents a "
             "WHERE pa.project_id=$1 AND pa.agent_id=a.id AND a.owner_id=$2 RETURNING pa.agent_id::text",
             {project_id, target_user_id});
+        auto invited_rooms = s.query("SELECT conversation_id::text FROM conversation_invitations "
+                                     "WHERE project_id=$1 AND user_id=$2", {project_id, target_user_id});
         s.query("DELETE FROM project_members WHERE project_id=$1 AND user_id=$2", {project_id, target_user_id});
+        for (int row = 0; row < invited_rooms.rows(); ++row)
+            appendConversationEvent(s, invited_rooms.get(row, 0), "room.workspace.changed", Json::object(), request_id);
         audit(s, "user", user_id, "project.member.remove", "project", project_id, "success", request_id,
               {{"member_user_id", target_user_id}, {"removed_agent_count", removed_agents.rows()}});
         s.commit();

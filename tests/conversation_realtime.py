@@ -10,10 +10,13 @@ import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from e2e import ApiFailure, BASE, Client, login, send  # noqa: E402
 from shared_conversation import expect_error  # noqa: E402
+
+SSE_BASE = os.environ.get("WORKSPACE_SSE_BASE_URL", BASE)
 
 
 def read_conversation_events(client: Client, conversation_id: str, after: int = 0, limit: int = 1,
@@ -22,12 +25,13 @@ def read_conversation_events(client: Client, conversation_id: str, after: int = 
 
 
 def read_live_events(client: Client, path: str, after: int = 0, limit: int = 1,
-                     timeout: float = 10, opened: threading.Event | None = None):
+                     timeout: float = 10, opened: threading.Event | None = None,
+                     base: str = SSE_BASE):
     query = urllib.parse.urlencode({
         "request_id": f"conversation-sse-{uuid.uuid4()}",
         "after": after,
     })
-    request = urllib.request.Request(f"{BASE}{path}?{query}")
+    request = urllib.request.Request(f"{base}{path}?{query}")
     request.add_header("Accept", "text/event-stream")
     request.add_header("X-Request-ID", f"conversation-sse-{uuid.uuid4()}")
     events = []
@@ -111,13 +115,28 @@ def main() -> int:
     # read below must therefore belong to the retry Run, not the duplicate send.
     duplicate = send(owner, conversation_id, owner_agent["id"], "realtime message", request_id)
     assert duplicate["duplicate"] is True and duplicate["run_id"] == sent["run_id"]
-    cancelled = owner.request("POST", f"/api/v1/runs/{sent['run_id']}/cancel")
+    run_path = f"/api/v1/runs/{sent['run_id']}/events"
+    run_opened = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        run_watch = executor.submit(read_live_events, editor, run_path, 0, 20, 5, run_opened)
+        assert run_opened.wait(5), "Run stream did not open"
+        cancelled = owner.request("POST", f"/api/v1/runs/{sent['run_id']}/cancel")
+        run_events = run_watch.result(timeout=5)
+    assert run_events[-1]["type"] == "run.cancelled", run_events
     assert cancelled["status"] == "cancelled", cancelled
-    retried = owner.request(
-        "POST", f"/api/v1/runs/{sent['run_id']}/retry",
-        headers={"Idempotency-Key": f"realtime-retry-{uuid.uuid4()}"},
-    )
-    retry_event = read_conversation_events(editor, conversation_id, after=event["seq"], limit=1, timeout=10)[0]
+    retry_opened = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        retry_watch = executor.submit(
+            read_live_events, editor, f"/api/v1/conversations/{conversation_id}/events",
+            event["seq"], 1, 5, retry_opened, BASE,
+        )
+        assert retry_opened.wait(5), "Retry stream did not open"
+        with patch("e2e.BASE", SSE_BASE):
+            retried = owner.request(
+                "POST", f"/api/v1/runs/{sent['run_id']}/retry",
+                headers={"Idempotency-Key": f"realtime-retry-{uuid.uuid4()}"},
+            )
+        retry_event, = retry_watch.result(timeout=5)
     assert retry_event["seq"] == event["seq"] + 1, retry_event
     retry_payload = retry_event["payload"]
     assert retry_payload["run_id"] == retried["run_id"], retry_event
@@ -137,6 +156,16 @@ def main() -> int:
     owner.request("DELETE", f"/api/v1/projects/{project_id}/members/{editor_user['id']}")
     expect_error(editor, "GET", f"/api/v1/conversations/{conversation_id}/events?request_id=nonmember-{uuid.uuid4()}", 403, "FORBIDDEN")
 
+    # Logout goes to BASE while both idle streams are attached to SSE_BASE.
+    paths = (f"/api/v1/conversations/{conversation_id}/events", run_path)
+    logout_opened = [threading.Event() for _ in paths]
+    with ThreadPoolExecutor(max_workers=len(paths)) as executor:
+        watches = [executor.submit(read_live_events, owner, path, 1_000_000, 1, 8, ready)
+                   for path, ready in zip(paths, logout_opened)]
+        assert all(ready.wait(5) for ready in logout_opened), "logout test streams did not open"
+        owner.request("POST", "/api/v1/auth/logout")
+        assert all(watch.result(timeout=8) == [] for watch in watches), "logged-out streams should close"
+
     print(json.dumps({
         "status": "PASS",
         "project_id": project_id,
@@ -152,6 +181,8 @@ def main() -> int:
         "replay": True,
         "viewer_subscribe": True,
         "non_member_denied": True,
+        "logout_closes_streams": True,
+        "cross_instance": SSE_BASE != BASE,
     }, ensure_ascii=False))
     return 0
 

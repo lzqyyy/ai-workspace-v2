@@ -107,9 +107,10 @@ Docker-first 全量：
 
 Core 通过 `DB_POOL_SIZE`（默认 `8`）、`DB_ACQUIRE_TIMEOUT_MS`（默认 `5000`）、`DB_CONNECT_TIMEOUT_SECONDS`（默认 `5`）和 `DB_IDLE_VALIDATE_SECONDS`（默认 `30`）控制 PostgreSQL 连接池。
 
+Conversation 和 Run SSE 由 PostgreSQL `LISTEN/NOTIFY` 唤醒。Core 校验权限后，按游标从事件表读取，空闲时每 15 秒检查会话并发送心跳。
+
 ## 当前限制
 
 - 未实现 Task/Handoff、通用文件管理、共享记忆、第三方插件加载、诊断、匹配、Agreement、Trial 或多 Run 并行。
 - Project 归档为单向软关闭，归档后历史只读；本版没有取消归档。
-- Conversation SSE 与 Run SSE 均由 C++ 查询 PostgreSQL 事件表推动；当前不引入数据库 LISTEN/NOTIFY 或外部消息总线。
 - 生产部署仍需 HTTPS 反向代理、账号管理、Worker 扩容与备份策略。

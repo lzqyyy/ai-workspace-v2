@@ -1,9 +1,14 @@
 #include "http_server.hpp"
 #include "login_client_ip.hpp"
 #include <drogon/drogon.h>
-#include <atomic>
-#include <limits>
+#include <mutex>
+#include <set>
 #include <semaphore>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <limits>
 #include <memory>
 using namespace drogon;
 namespace ws {
@@ -56,10 +61,107 @@ HttpResponsePtr error_response(const ServiceError& error, const std::string& rid
 HttpResponsePtr internal_error(const std::string& rid) {
     return error_response(ServiceError(500, "INTERNAL", "service temporarily unavailable", true), rid);
 }
+// Notifications are wakeups. The durable cursor supplies all event data in order.
+class EventNotifications {
+public:
+    using Callback = std::function<void()>;
+
+    explicit EventNotifications(const std::string& database_url)
+        : listener_([this, database_url](std::stop_token stop) { listen(stop, database_url); }) {}
+
+    // Subscriptions and dispatch run on the same Drogon loop.
+    void subscribe(const std::string& key, const void* subscriber, Callback callback) {
+        subscribers_[key].emplace(subscriber, std::move(callback));
+    }
+
+    void unsubscribe(const std::string& key, const void* subscriber) {
+        auto found = subscribers_.find(key);
+        if (found == subscribers_.end()) return;
+        found->second.erase(subscriber);
+        if (found->second.empty()) subscribers_.erase(found);
+    }
+
+private:
+    void dispatch() {
+        std::set<std::string> keys;
+        bool replay_all;
+        {
+            std::lock_guard lock(mutex_);
+            keys.swap(pending_);
+            replay_all = std::exchange(replay_all_, false);
+            scheduled_ = false;
+        }
+        // A stream can be woken by either its event key or its session key.
+        std::unordered_map<const void*, Callback> callbacks;
+        if (replay_all) {
+            for (const auto& group : subscribers_)
+                callbacks.insert(group.second.begin(), group.second.end());
+        } else {
+            for (const auto& key : keys) {
+                auto found = subscribers_.find(key);
+                if (found == subscribers_.end()) continue;
+                callbacks.insert(found->second.begin(), found->second.end());
+            }
+        }
+        for (const auto& entry : callbacks) entry.second();
+    }
+
+    void enqueue(const char* key) {
+        std::lock_guard lock(mutex_);
+        if (!key) replay_all_ = true;
+        if (!replay_all_ && !pending_.contains(key)) {
+            // One pending wakeup per stream. A full mailbox falls back to cursor replay.
+            if (pending_.size() == 512) replay_all_ = true;
+            else pending_.emplace(key);
+        }
+        if (replay_all_) pending_.clear();
+        if (scheduled_) return;
+        scheduled_ = true;
+        drogon::app().getLoop()->queueInLoop([this] { dispatch(); });
+    }
+
+    void listen(std::stop_token stop, const std::string& database_url) {
+        const char* keys[] = {"dbname", "connect_timeout", nullptr};
+        const char* values[] = {database_url.c_str(), "3", nullptr};
+        while (!stop.stop_requested()) {
+            std::unique_ptr<PGconn, decltype(&PQfinish)> connection(
+                PQconnectdbParams(keys, values, 1), PQfinish);
+            if (connection && PQstatus(connection.get()) == CONNECTION_OK) {
+                std::unique_ptr<PGresult, decltype(&PQclear)> result(
+                    PQexec(connection.get(), "LISTEN workspace_events"), PQclear);
+                if (result && PQresultStatus(result.get()) == PGRES_COMMAND_OK &&
+                    PQsetnonblocking(connection.get(), 1) == 0) {
+                    // LISTEN is active before replay, including after a disconnect.
+                    enqueue(nullptr);
+                    while (!stop.stop_requested() && PQconsumeInput(connection.get())) {
+                        while (auto* notification = PQnotifies(connection.get())) {
+                            enqueue(notification->extra);
+                            PQfreemem(notification);
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                    }
+                }
+            }
+            if (!stop.stop_requested()) {
+                LOG_WARN << "Workspace event listener disconnected; retrying";
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        }
+    }
+
+    std::unordered_map<std::string, std::unordered_map<const void*, Callback>> subscribers_;
+    std::mutex mutex_;
+    std::set<std::string> pending_;
+    bool replay_all_{false};
+    bool scheduled_{false};
+    std::jthread listener_;
+};
+
 class Api {
 public:
     Api(CoreService& service, const Config& config)
         : service_(service), config_(config), trusted_login_proxies_(trusted_login_proxies(config.trusted_login_proxy_addresses)) {}
+    void startNotifications() { notifications_ = std::make_unique<EventNotifications>(config_.database_url); }
     void registerRoutes();
 private:
     AuthSession authenticate(const HttpRequestPtr& req) { return service_.authenticate(req->getCookie("workspace_session")); }
@@ -141,6 +243,7 @@ private:
     CoreService& service_;
     const Config& config_;
     const std::vector<std::string> trusted_login_proxies_;
+    std::unique_ptr<EventNotifications> notifications_;
     std::shared_ptr<std::counting_semaphore<200>> stream_slots_ =
         std::make_shared<std::counting_semaphore<200>>(200);
 };
@@ -518,38 +621,51 @@ void Api::registerRoutes()
             state->slot = reserveStream();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
-                [this, state, user_id, conversation_id, checked, token = session.token](ResponseStreamPtr stream) {
+                [this, state, user_id, conversation_id, checked, token = session.token,
+                 session_key = "session:" + session.session_id](ResponseStreamPtr stream) {
+                    const auto key = "conversation:" + conversation_id;
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
-                    if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
-                    auto close = [state]() {
-                        if (state->closed) return;
-                        state->closed = true;
-                        if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
-                        state->stream->close();
-                        state->slot.reset();
-                    };
-                    auto pump = [this, state, user_id, conversation_id, checked, close, token]() {
-                        if (state->closed) return;
-                        try {
-                            (void)service_.authenticate(token, false);
-                            auto result = service_.listConversationEvents(
-                                user_id, conversation_id, state->cursor, checked);
-                            for (const auto& event : result["items"]) {
-                                state->cursor = event["seq"].get<long long>();
-                                const std::string type = event["type"].get<std::string>();
-                                const std::string frame = "id: " + std::to_string(state->cursor) + "\nevent: " + type +
-                                                          "\ndata: " + event.dump() + "\n\n";
-                                if (!state->stream->send(frame)) { close(); return; }
-                            }
-                            auto now = std::chrono::steady_clock::now();
-                            if (now - state->last_heartbeat >= std::chrono::seconds(15)) {
-                                state->last_heartbeat = now;
-                                if (!state->stream->send(": heartbeat " + std::to_string(std::time(nullptr)) + "\n\n")) close();
-                            }
-                        } catch (...) { close(); }
-                    };
-                    state->timer = drogon::app().getLoop()->runEvery(0.5, [pump]() { pump(); });
-                    pump();
+                    auto* loop = drogon::app().getLoop();
+                    loop->queueInLoop([this, state, user_id, conversation_id, checked, token, key, session_key, loop]() {
+                        if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
+                        auto close = [this, state, key, session_key, loop]() {
+                            if (state->closed) return;
+                            state->closed = true;
+                            notifications_->unsubscribe(key, state.get());
+                            notifications_->unsubscribe(session_key, state.get());
+                            if (state->timer) loop->invalidateTimer(state->timer);
+                            state->stream->close();
+                            state->slot.reset();
+                        };
+                        auto pump = [this, state, user_id, conversation_id, checked, close, token]() {
+                            if (state->closed) return;
+                            try {
+                                (void)service_.authenticate(token, false);
+                                std::size_t count;
+                                do {
+                                    auto result = service_.listConversationEvents(
+                                        user_id, conversation_id, state->cursor, checked);
+                                    count = result["items"].size();
+                                    for (const auto& event : result["items"]) {
+                                        state->cursor = event["seq"].get<long long>();
+                                        const std::string type = event["type"].get<std::string>();
+                                        const std::string frame = "id: " + std::to_string(state->cursor) + "\nevent: " + type +
+                                                                  "\ndata: " + event.dump() + "\n\n";
+                                        if (!state->stream->send(frame)) { close(); return; }
+                                    }
+                                } while (count == 200);
+                                auto now = std::chrono::steady_clock::now();
+                                if (now - state->last_heartbeat >= std::chrono::seconds(15)) {
+                                    state->last_heartbeat = now;
+                                    if (!state->stream->send(": heartbeat " + std::to_string(std::time(nullptr)) + "\n\n")) close();
+                                }
+                            } catch (...) { close(); }
+                        };
+                        notifications_->subscribe(key, state.get(), pump);
+                        notifications_->subscribe(session_key, state.get(), pump);
+                        state->timer = loop->runEvery(15.0, pump);
+                        pump();
+                    });
                 }, true);
             response->setStatusCode(k200OK);
             response->setContentTypeString("text/event-stream; charset=utf-8");
@@ -605,40 +721,53 @@ void Api::registerRunRoutes()
             state->slot = reserveStream();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
-                [this, state, user_id, run_id, checked, token = session.token](ResponseStreamPtr stream) {
+                [this, state, user_id, run_id, checked, token = session.token,
+                 session_key = "session:" + session.session_id](ResponseStreamPtr stream) {
+                    const auto key = "run:" + run_id;
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
-                    if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
-                    auto close = [state]() {
-                        if (state->closed) return;
-                        state->closed = true;
-                        if (state->timer) drogon::app().getLoop()->invalidateTimer(state->timer);
-                        state->stream->close();
-                        state->slot.reset();
-                    };
-                    auto pump = [this, state, user_id, run_id, checked, close, token]() {
-                        if (state->closed) return;
-                        try {
-                            (void)service_.authenticate(token, false);
-                            auto result = service_.listRunEvents(user_id, run_id, state->cursor, checked);
-                            bool terminal = false;
-                            for (const auto& event : result["items"]) {
-                                state->cursor = event["seq"].get<long long>();
-                                const std::string type = event["type"].get<std::string>();
-                                const std::string frame = "id: " + std::to_string(state->cursor) + "\nevent: " + type +
-                                                          "\ndata: " + event.dump() + "\n\n";
-                                if (!state->stream->send(frame)) { close(); return; }
-                                if (type == "message.completed" || type == "run.failed" || type == "run.cancelled") terminal = true;
-                            }
-                            if (terminal) { close(); return; }
-                            auto now = std::chrono::steady_clock::now();
-                            if (now - state->last_heartbeat >= std::chrono::seconds(15)) {
-                                state->last_heartbeat = now;
-                                if (!state->stream->send(": heartbeat " + std::to_string(std::time(nullptr)) + "\n\n")) close();
-                            }
-                        } catch (...) { close(); }
-                    };
-                    state->timer = drogon::app().getLoop()->runEvery(0.5, [pump]() { pump(); });
-                    pump();
+                    auto* loop = drogon::app().getLoop();
+                    loop->queueInLoop([this, state, user_id, run_id, checked, token, key, session_key, loop]() {
+                        if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
+                        auto close = [this, state, key, session_key, loop]() {
+                            if (state->closed) return;
+                            state->closed = true;
+                            notifications_->unsubscribe(key, state.get());
+                            notifications_->unsubscribe(session_key, state.get());
+                            if (state->timer) loop->invalidateTimer(state->timer);
+                            state->stream->close();
+                            state->slot.reset();
+                        };
+                        auto pump = [this, state, user_id, run_id, checked, close, token]() {
+                            if (state->closed) return;
+                            try {
+                                (void)service_.authenticate(token, false);
+                                std::size_t count;
+                                do {
+                                    auto result = service_.listRunEvents(user_id, run_id, state->cursor, checked);
+                                    bool terminal = false;
+                                    count = result["items"].size();
+                                    for (const auto& event : result["items"]) {
+                                        state->cursor = event["seq"].get<long long>();
+                                        const std::string type = event["type"].get<std::string>();
+                                        const std::string frame = "id: " + std::to_string(state->cursor) + "\nevent: " + type +
+                                                                  "\ndata: " + event.dump() + "\n\n";
+                                        if (!state->stream->send(frame)) { close(); return; }
+                                        if (type == "message.completed" || type == "run.failed" || type == "run.cancelled") terminal = true;
+                                    }
+                                    if (terminal) { close(); return; }
+                                } while (count == 200);
+                                auto now = std::chrono::steady_clock::now();
+                                if (now - state->last_heartbeat >= std::chrono::seconds(15)) {
+                                    state->last_heartbeat = now;
+                                    if (!state->stream->send(": heartbeat " + std::to_string(std::time(nullptr)) + "\n\n")) close();
+                                }
+                            } catch (...) { close(); }
+                        };
+                        notifications_->subscribe(key, state.get(), pump);
+                        notifications_->subscribe(session_key, state.get(), pump);
+                        state->timer = loop->runEvery(15.0, pump);
+                        pump();
+                    });
                 }, true);
             response->setStatusCode(k200OK);
             response->setContentTypeString("text/event-stream; charset=utf-8");
@@ -666,7 +795,8 @@ void runHttpServer(CoreService& service, const Config& config)
     });
     Api api(service, config);
     api.registerRoutes();
-    app.registerBeginningAdvice([&service, age = config.review_reminder_age_seconds]() {
+    app.registerBeginningAdvice([&api, &service, age = config.review_reminder_age_seconds]() {
+        api.startNotifications();
         drogon::app().getLoop()->runEvery(60.0, [&service]() {
             try { service.pruneRequestRates(); }
             catch (const std::exception&) { LOG_WARN << "Request rate cleanup failed"; }

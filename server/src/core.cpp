@@ -708,7 +708,9 @@ void CoreService::logout(const std::string& token, const std::string& user_id, c
 {
     if (token.empty()) throw ServiceError(401, "AUTH_REQUIRED", "authentication required");
     auto s = db_.session();
-    s.query("UPDATE sessions SET revoked_at=now() WHERE token_hash=$1 AND revoked_at IS NULL", {sha256_hex(token)});
+    s.query("WITH revoked AS (UPDATE sessions SET revoked_at=now() "
+            "WHERE token_hash=$1 AND revoked_at IS NULL RETURNING id) "
+            "SELECT pg_notify('workspace_events','session:' || id::text) FROM revoked", {sha256_hex(token)});
     audit(s, "user", user_id, "auth.logout", "session", {}, "success", request_id);
 }
 
@@ -717,12 +719,12 @@ AuthSession CoreService::authenticate(const std::string& token, bool touch)
     if (token.empty()) throw ServiceError(401, "AUTH_REQUIRED", "authentication required");
     auto s = db_.session();
     auto r = s.query(
-        "SELECT u.id::text,u.username,u.display_name,to_char(s.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') "
+        "SELECT u.id::text,u.username,u.display_name,to_char(s.expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),s.id::text "
         "FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL "
         "AND s.expires_at>now() AND u.status='active' LIMIT 1", {sha256_hex(token)});
     if (r.rows() != 1) throw ServiceError(401, "AUTH_REQUIRED", "session expired or invalid");
     if (touch) s.query("UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1", {sha256_hex(token)});
-    return {r.get(0, 0), r.get(0, 1), r.get(0, 2), token, r.get(0, 3)};
+    return {r.get(0, 0), r.get(0, 1), r.get(0, 2), token, r.get(0, 3), r.get(0, 4)};
 }
 
 Json CoreService::currentUser(const std::string& user_id)

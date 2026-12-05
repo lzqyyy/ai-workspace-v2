@@ -13,6 +13,7 @@ struct AuthSession {
     std::string display_name;
     std::string token;
     std::string expires_at;
+    std::string session_id;
 };
 
 class CoreService {

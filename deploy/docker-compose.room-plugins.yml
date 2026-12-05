@@ -1,0 +1,40 @@
+services:
+  core:
+    environment:
+      ROOM_DEPLOYED_PLUGINS_DIR: /app/deployed-room-plugins
+    volumes:
+      - type: bind
+        source: ${ROOM_DEPLOYED_PLUGINS_DIR:-./room-plugin-examples}
+        target: /app/deployed-room-plugins
+        read_only: true
+      - type: volume
+        source: room_plugin_ipc
+        target: /run/room-plugin-ipc
+        read_only: true
+        volume:
+          nocopy: true
+
+  room-plugin-runner:
+    build:
+      context: .
+      dockerfile: room-plugin-runner.Dockerfile
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=16m,mode=1777,nosuid,nodev,noexec"]
+    mem_limit: 128m
+    pids_limit: 16
+    cpus: 0.5
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${ROOM_DEPLOYED_PLUGINS_DIR:-./room-plugin-examples}
+        target: /plugins
+        read_only: true
+      - type: volume
+        source: room_plugin_ipc
+        target: /run/room-plugin-ipc
+
+volumes:
+  room_plugin_ipc:

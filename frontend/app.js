@@ -116,13 +116,14 @@ async function api(path, options = {}) {
 
 function projectActive() { return state.project?.status === 'active'; }
 function canWrite() { return projectActive() && (state.role === 'owner' || state.role === 'editor'); }
+function canWriteRoom() { return canWrite() && state.activeConversation?.room_role !== 'viewer'; }
 function canManage() { return projectActive() && state.role === 'owner'; }
-function canCancelRun(run = state.run) { return canWrite() && Boolean(run) && (state.role === 'owner' || run.ownerId === state.user?.id); }
-function canRetryLast() { return canWrite() && Boolean(state.lastRunId) && (state.role === 'owner' || state.lastRunOwnerId === state.user?.id); }
+function canCancelRun(run = state.run) { return canWriteRoom() && Boolean(run) && (state.role === 'owner' || run.ownerId === state.user?.id); }
+function canRetryLast() { return canWriteRoom() && Boolean(state.lastRunId) && (state.role === 'owner' || state.lastRunOwnerId === state.user?.id); }
 function activeRun() { return state.run && state.run.conversationId === state.activeConversation?.id ? state.run : null; }
 function currentMember() { return state.members.find((member) => member.user_id === state.user?.id) || null; }
 
-function showAuth() { stopPolling(); closeRunStream(); closeConversationStream(); els.workspace.classList.add('hidden'); els.auth.classList.remove('hidden'); els.loginButton.disabled = false; setTimeout(() => $('username').focus(), 20); }
+function showAuth() { stopPolling(); closeRunStream(); closeConversationStream(); els.workspace.classList.add('hidden'); els.auth.classList.remove('hidden'); els.loginButton.disabled = false; setTimeout(() => $('username').focus(), 20); void refreshAccountBootstrap(); }
 function showWorkspace() { els.auth.classList.add('hidden'); els.workspace.classList.remove('hidden'); }
 function toast(message) { clearTimeout(state.toastTimer); els.toast.textContent = message; els.toast.classList.remove('hidden'); state.toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2600); }
 function formatTime(value) { if (!value) return ''; const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; return new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit'}).format(date); }
@@ -134,16 +135,17 @@ function applyPermissions() {
   const hasProject = Boolean(state.project);
   const hasConversation = Boolean(state.activeConversation);
   const hasAgents = state.projectAgents.length > 0;
-  const viewer = hasProject && state.role === 'viewer';
+  const viewer = hasProject && (state.role === 'viewer' || state.activeConversation?.room_role === 'viewer');
   const archived = hasProject && !projectActive();
   const locked = Boolean(state.run) || state.sending || state.cancelling;
   els.projectSelect.disabled = state.projects.length === 0;
   els.projectSettings.disabled = !hasProject;
   els.newConversation.disabled = !canWrite() || !hasAgents || locked;
   els.agentSelect.disabled = !hasProject || !hasAgents || archived;
-  els.messageInput.disabled = !canWrite() || !hasConversation || locked;
-  els.sendButton.disabled = !canWrite() || !hasConversation || locked || !state.targetAgentId;
-  if ($('start-run-button')) $('start-run-button').disabled = els.sendButton.disabled;
+  els.messageInput.disabled = !canWriteRoom() || !hasConversation || state.sending;
+  els.sendButton.disabled = els.messageInput.disabled;
+  if ($('mention-agent-button')) $('mention-agent-button').disabled = els.sendButton.disabled || !state.targetAgentId;
+  if ($('start-run-button')) $('start-run-button').disabled = els.sendButton.disabled || locked || !state.targetAgentId;
   els.cancelButton.classList.toggle('hidden', !canCancelRun());
   els.cancelButton.disabled = state.cancelling;
   els.retryButton.classList.toggle('hidden', !state.retryVisible);
@@ -157,10 +159,10 @@ function applyPermissions() {
   els.archiveProject.disabled = !projectActive();
   els.newCapabilityGap.disabled = !canManage();
   els.archiveProject.textContent = archived ? 'Project 已归档' : '归档 Project';
-  els.messageInput.placeholder = archived ? 'Project 已归档，只读查看历史' : viewer ? '当前为 viewer，只读查看共享会话' : state.run ? '当前已有运行中的任务' : '输入消息，Enter 发送，Shift + Enter 换行';
+  els.messageInput.placeholder = archived ? 'Project 已归档，只读查看历史' : viewer ? '当前为 viewer，只读查看共享会话' : '输入消息，用 @ 点名 Agent';
   if (archived) els.composerHint.textContent = 'Project 已归档 · 只读历史';
   else if (viewer) els.composerHint.textContent = 'viewer 只读 · SSE 实时查看';
-  else if (state.role) els.composerHint.textContent = `${state.role} · target_agent_id 由 Project Agent 选择器提交`;
+  else if (state.role) els.composerHint.textContent = 'Enter 发送 · Shift + Enter 换行';
 }
 function setSending(busy) { state.sending = Boolean(busy); applyPermissions(); }
 
@@ -171,6 +173,46 @@ async function login(event) {
     await bootstrap();
   } catch (error) { els.loginError.textContent = error.code === 'AUTH_INVALID' ? '用户名或密码错误' : error.message; }
   finally { els.loginButton.disabled = false; }
+}
+async function refreshAccountBootstrap() {
+  const button = $('show-account-bootstrap');
+  if (!button) return;
+  button.classList.add('hidden');
+  try {
+    const {available} = await api('/api/v1/auth/bootstrap');
+    button.classList.toggle('hidden', !available);
+  } catch { /* Existing login stays usable if bootstrap status is unavailable. */ }
+}
+function showAccountSetup(mode) {
+  const form = $('account-setup-form');
+  form.reset(); form.dataset.mode = mode;
+  const setup = mode === 'bootstrap';
+  $('account-setup-title').textContent = setup ? '初始化工作台' : '凭账号邀请码开户';
+  $('account-setup-code-label').textContent = setup ? '运维初始化密钥' : '账号邀请码';
+  $('account-setup-project').classList.toggle('hidden', !setup);
+  form.elements.project_name.disabled = !setup;
+  form.elements.project_name.required = setup;
+  $('account-setup-error').textContent = '';
+  $('account-setup-dialog').showModal();
+}
+async function submitAccountSetup(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  const errorText = $('account-setup-error');
+  const request = Object.fromEntries(new FormData(form));
+  if (!request.display_name.trim()) delete request.display_name;
+  button.disabled = true; errorText.textContent = '';
+  try {
+    const suffix = form.dataset.mode === 'bootstrap' ? 'bootstrap' : 'account-invitations/redeem';
+    const {project_id: projectId} = await api(`/api/v1/auth/${suffix}`, {method: 'POST', body: JSON.stringify(request)});
+    localStorage.setItem('workspace.projectId', projectId);
+    $('account-setup-dialog').close();
+    await bootstrap();
+  } catch (error) {
+    if ($('account-setup-dialog').open) errorText.textContent = error.message;
+    else els.loginError.textContent = error.message;
+  } finally { button.disabled = false; }
 }
 async function logout() {
   try { await api('/api/v1/auth/logout', {method: 'POST'}); } catch {}
@@ -383,6 +425,7 @@ function clearConversationView() {
 }
 async function selectConversation(id) {
   const conversation = state.conversations.find((item) => item.id === id); if (!conversation) return;
+  if (state.activeConversation?.id !== id) state.pendingConversationRun = null;
   document.querySelector?.('.sidebar')?.classList.remove('open');
   state.activeConversation = conversation; dispatch({type:'messages.snapshot', items:[]}); localStorage.setItem(`workspace.conversation.${state.project.id}`, conversation.id);
   const workspaceButton = $('open-room-workspace');
@@ -459,7 +502,11 @@ async function discoverRunFromMessages() {
   if (state.run || !state.activeConversation) return false;
   const conversationId = state.activeConversation.id;
   const completed = new Set(state.messages.filter((message) => message.sender_type === 'agent' && message.run_id).map((message) => message.run_id));
-  const pending = [...state.messages].reverse().find((message) => message.sender_type === 'user' && message.run_id && !completed.has(message.run_id) && !state.terminalRuns.has(message.run_id));
+  const deferred = state.pendingConversationRun;
+  state.pendingConversationRun = null;
+  const pending = (deferred?.conversationId === conversationId && !completed.has(deferred.run_id) &&
+    !state.terminalRuns.has(deferred.run_id) && deferred) || [...state.messages].reverse()
+    .find((message) => message.sender_type === 'user' && message.run_id && !completed.has(message.run_id) && !state.terminalRuns.has(message.run_id));
   if (!pending) return false;
   try {
     const run = await api(`/api/v1/runs/${encodeURIComponent(pending.run_id)}`);
@@ -494,6 +541,7 @@ function connectConversationStream() {
   };
   source.addEventListener('run.available', (event) => handleConversationEvent(event, conversation.id));
   source.addEventListener('room.workspace.changed', (event) => handleConversationEvent(event, conversation.id));
+  source.addEventListener('chat.message.created', (event) => handleConversationEvent(event, conversation.id));
   source.onerror = () => {
     if (state.activeConversation?.id !== conversation.id || state.conversationEventSource !== source) return;
     state.conversationStreamOpen = false;
@@ -539,8 +587,10 @@ async function handleConversationEvent(event, conversationId) {
   localStorage.setItem(conversationCursorKey(conversationId), String(seq));
   if (envelope.type === 'room.workspace.changed') {
     queueRoomWorkspaceRefresh(conversationId);
+    void refreshRoomReminderBadge();
     return;
   }
+  if (envelope.type === 'chat.message.created') { await loadMessages(false); return; }
   const payload = envelope.payload || {};
   if (envelope.type !== 'run.available' || !payload.run_id || !payload.target_agent_id || !payload.initiated_by_user_id) return;
   if (!['queued', 'running'].includes(payload.status) || state.terminalRuns.has(payload.run_id)) return;
@@ -551,33 +601,83 @@ async function handleConversationEvent(event, conversationId) {
     dispatch({type:'run.patch', patch:{targetAgentId:payload.target_agent_id, ownerId:payload.initiated_by_user_id}});
     persistRun(); renderMessages(); applyPermissions(); return;
   }
-  if (state.run?.conversationId === conversationId) return;
+  if (state.run?.conversationId === conversationId) {
+    state.pendingConversationRun = {conversationId, run_id: payload.run_id};
+    return;
+  }
   beginRun(payload.run_id, conversationId, 0, '', payload.initiated_by_user_id, payload.target_agent_id);
 }
+function mentionedAgents(content, members = state.projectAgents) {
+  const names = members.filter((item) => item.agent?.name).slice()
+    .sort((first, second) => second.agent.name.length - first.agent.name.length);
+  const pattern = /(?:^|[\s\p{P}])@/gu;
+  const boundary = /[\s\p{P}\p{S}]/u;
+  const ids = new Set();
+  let match;
+  while ((match = pattern.exec(content)) !== null) {
+    const start = pattern.lastIndex;
+    const tail = content.slice(start);
+    const explicit = tail.match(/^\{([0-9a-f-]{36})\}/i);
+    if (explicit) {
+      const id = explicit[1].toLowerCase();
+      if (members.some((item) => item.agent_id === id)) ids.add(id);
+      pattern.lastIndex += explicit[0].length;
+      continue;
+    }
+    const candidate = names.find(({agent}) => tail.startsWith(agent.name) &&
+      (tail.length === agent.name.length || boundary.test([...tail.slice(agent.name.length)][0])));
+    if (!candidate) continue;
+    if (names.some((item) => item !== candidate && item.agent.name === candidate.agent.name))
+      throw new Error(`有多个 Agent 叫 ${candidate.agent.name}，请从列表选择后点名。`);
+    ids.add(candidate.agent_id);
+    pattern.lastIndex += candidate.agent.name.length;
+  }
+  return [...ids];
+}
+
+function insertSelectedMention() {
+  const item = state.projectAgents.find(({agent_id}) => agent_id === state.targetAgentId);
+  if (!item?.agent?.name) return;
+  const name = item.agent.name;
+  const duplicate = state.projectAgents.some((candidate) => candidate !== item && candidate.agent?.name === name);
+  const mention = duplicate ? `@{${item.agent_id}}` : `@${name}`;
+  const input = els.messageInput;
+  input.setRangeText(`${input.selectionStart > 0 ? ' ' : ''}${mention} `, input.selectionStart, input.selectionEnd, 'end');
+  input.focus();
+  autoResize();
+}
+
 async function sendMessage(event) {
   event?.preventDefault(); const content = els.messageInput.value.trim();
-  if (!content || !state.activeConversation || state.run || state.sending || !canWrite() || !state.targetAgentId) return;
+  if (!content || !state.activeConversation || state.sending || !canWriteRoom()) return;
   const standalone = event?.submitter?.id === 'start-run-button';
+  if (standalone && (state.run || !state.targetAgentId)) return;
   const conversationId = state.activeConversation.id;
   const targetAgentId = state.targetAgentId;
-  clearError(); setSending(true); setRunState('active', '正在创建 Run'); const requestId = `web-${uuid()}`;
+  const requestId = `web-${uuid()}`;
+  clearError(); setSending(true);
+  if (standalone) setRunState('active', '正在创建 Run');
   try {
-    const response = await api(`/api/v1/conversations/${encodeURIComponent(conversationId)}/${standalone ? 'runs' : 'messages'}`, {
+    const body = standalone ? {prompt: content, target_agent_id: targetAgentId} : {content, mentioned_agent_ids: mentionedAgents(content)};
+    const response = await api(`/api/v1/conversations/${encodeURIComponent(conversationId)}/${standalone ? 'runs' : 'chat'}`, {
       method: 'POST', requestId, headers: {'Idempotency-Key': requestId},
-      body: JSON.stringify({[standalone ? 'prompt' : 'content']: content, client_request_id: requestId, target_agent_id: targetAgentId})
+      body: JSON.stringify({...body, client_request_id: requestId})
     });
     if (state.activeConversation?.id !== conversationId) return;
     els.messageInput.value = ''; els.messageInput.style.height = 'auto';
-    if (response.message) dispatch({type:'messages.upsert', message:response.message});
-    renderMessages(); state.lastRunOwnerId = state.user.id;
-    if (state.run?.runId !== response.run_id)
-      beginRun(response.run_id, conversationId, 0, '', state.user.id, response.target_agent_id || targetAgentId);
+    const activeTarget = standalone ? {run_id: response.run_id, agent_id: response.target_agent_id || targetAgentId} :
+      response.targets?.find((target) => ['queued', 'running'].includes(target.status));
+    if (!state.run && activeTarget?.run_id)
+      beginRun(activeTarget.run_id, conversationId, 0, '', state.user.id, activeTarget.agent_id);
+    // Read in sequence so a local chat response cannot skip an older unseen reply.
+    if (response.message) await loadMessages(false);
   } catch (error) {
     if (state.activeConversation?.id !== conversationId) return;
-    state.sending = false; setRunState('error', error.status === 409 ? '运行冲突' : '创建失败');
-    setError(error.status === 409 ? '当前共享会话已有运行中的任务，请等待完成后再发送。' : error.message, error.retryable);
+    state.sending = false;
+    if (standalone) setRunState('error', error.status === 409 ? '运行冲突' : '创建失败');
+    setError(error.message, error.retryable);
     await loadMessages(false);
-  } finally { if (!state.run) setSending(false); }
+  } finally { setSending(false); }
 }
 async function createConversation() {
   if (!state.project) { openProjectDialog(); return; }
@@ -770,13 +870,33 @@ async function openRoomWorkspace(conversation = null, realtime = false) {
       return;
     }
 
-    const edit = canWrite() && conversation.status === 'active';
-    const manage = edit && data.can_manage;
+    const active = projectActive() && conversation.status === 'active';
+    const edit = active && canWrite() && data.room_role !== 'viewer';
+    const manage = active && data.can_manage;
+    const editDocument = active && (data.can_write_document ?? edit);
+    const reviewDocument = active && (data.can_review ?? manage);
     const act = (action, fields) => post(roomPath, action, fields);
     const callablePlugins = plugins.items.filter(({id}) => data.callable_plugins?.includes(id));
     const invokePlugin = (plugin) => api(roomPath, {
       method: 'POST', body: JSON.stringify({action: 'invoke_plugin', plugin_id: plugin.id}),
     });
+    const deployedPlugins = callablePlugins.filter(({handler}) => handler === 'python');
+    if (deployedPlugins.length) {
+      const pluginsSection = roomSection(root, '部署插件');
+      for (const plugin of deployedPlugins) {
+        const output = roomElement('pre', '', 'room-document-preview');
+        output.setAttribute('aria-live', 'polite');
+        const run = roomButton(plugin.name, async () => {
+          run.disabled = true;
+          try {
+            const {plugin_output: result} = await invokePlugin(plugin);
+            if (current()) output.textContent = JSON.stringify(result, null, 2);
+          } catch (error) { if (current()) errorText.textContent = error.message; }
+          finally { run.disabled = false; }
+        });
+        pluginsSection.append(run, output);
+      }
+    }
     for (const plugin of callablePlugins.filter(({handler}) => handler === 'room-digest')) {
       const digest = roomSection(root, plugin.name);
       const output = roomElement('div', '');
@@ -841,7 +961,7 @@ async function openRoomWorkspace(conversation = null, realtime = false) {
     editor.dataset.baseVersion = String(baseVersion);
     editor.rows = 8;
     editor.maxLength = 32000;
-    editor.readOnly = !edit;
+    editor.readOnly = !editDocument;
     editor.setAttribute('aria-label', '共享文档正文');
     doc.append(editor);
     if (selection) { editor.focus(); editor.setSelectionRange(...selection); }
@@ -868,7 +988,7 @@ async function openRoomWorkspace(conversation = null, realtime = false) {
       });
       doc.append(statsButton, result);
     }
-    if (edit) {
+    if (editDocument) {
       const actions = roomElement('div', '', 'dialog-actions');
       const change = (action) => act(action, {base_version: baseVersion, content: editor.value});
       actions.append(roomButton('提交变更审阅', () => change('propose')), roomButton('直接保存', () => change('save_document')));
@@ -884,7 +1004,7 @@ async function openRoomWorkspace(conversation = null, realtime = false) {
       for (const version of data.versions) {
         const entry = roomElement('details', '');
         entry.append(roomElement('summary', `版本 ${version.version}`), roomElement('pre', version.content, 'room-document-preview'));
-        if (edit && version.version !== data.document.version)
+        if (editDocument && version.version !== data.document.version)
           entry.append(roomButton('恢复为新版本', () => act('restore_document', {base_version: data.document.version, version: version.version})));
         history.append(entry);
       }
@@ -936,12 +1056,38 @@ async function openRoomWorkspace(conversation = null, realtime = false) {
         entry.append(roomElement('h4', '原文'), roomElement('pre', original, 'room-document-preview'));
       }
       entry.append(roomElement('h4', '提案正文'), roomElement('pre', proposal.content, 'room-document-preview'));
-      if (manage && proposal.status === 'pending') {
+      if (reviewDocument && proposal.status === 'pending') {
         if (proposal.agent_id || proposal.author_id !== state.user?.id)
           entry.append(roomButton('接受', () => act('accept_proposal', {proposal_id: proposal.id})));
         entry.append(roomButton('拒绝', () => act('reject_proposal', {proposal_id: proposal.id})));
       }
       review.append(entry);
+    }
+    if (manage && data.member_permissions?.length) {
+      const permissions = roomSection(root, '房间角色与资源授权');
+      const roles = {inherit:'继承 Project', owner:'Project Owner', manager:'房间管理者', editor:'协作者', viewer:'只读成员'};
+      const scopes = {'room.read':'进入并查看房间', 'doc.write':'编辑共享文档', 'doc.review':'审阅共享文档提案'};
+      for (const member of data.member_permissions) {
+        const name = state.members.find(({user_id: id}) => id === member.user_id)?.user?.display_name || member.user_id;
+        permissions.append(roomElement('h4', `${name} · ${roles[member.effective_role] || '尚无房间访问权'}`));
+        if (member.can_set_role) {
+          const picker = roomElement('select', '');
+          picker.setAttribute('aria-label', `${name} 的房间角色`);
+          for (const role of member.project_role === 'viewer' ? ['inherit', 'viewer'] : ['inherit', 'manager', 'editor', 'viewer']) {
+            const option = roomElement('option', roles[role]);
+            option.value = role;
+            picker.append(option);
+          }
+          picker.value = member.room_role;
+          permissions.append(picker, roomButton('保存房间角色', () => act('set_room_role', {user_id: member.user_id, room_role: picker.value})));
+        }
+        for (const [scope, label] of Object.entries(scopes)) {
+          const granted = member.resource_grants.includes(scope);
+          const grantable = scope === 'room.read' ? !member.effective_role : member.effective_role && member.project_role !== 'viewer';
+          if (granted || grantable) permissions.append(roomButton(`${granted ? '撤销' : '授权'}${label}`,
+            () => act(granted ? 'revoke_resource' : 'grant_resource', {user_id: member.user_id, resource_scope: scope})));
+        }
+      }
     }
     if (manage && conversation.visibility === 'invited') {
       const invitations = roomSection(root, '房间成员与邀请');
@@ -1017,8 +1163,18 @@ async function refreshRoomReminderBadge() {
   try {
     const data = await api(`${roomWorkspacePath(id)}?reminders=1`);
     if (state.activeConversation?.id !== id) return;
+    if (data.room_role && data.room_role !== state.activeConversation.room_role) {
+      state.activeConversation = {...state.activeConversation, room_role: data.room_role};
+      dispatch({type:'conversation.upsert', conversation:state.activeConversation});
+      applyPermissions();
+    }
     $('open-room-workspace').textContent = data.reminders.length ? `房间协作 · ${data.reminders.length} 待审` : '房间协作';
-  } catch { /* The workspace dialog surfaces authorization and connection errors. */ }
+  } catch (error) {
+    if (error.status !== 403 || state.activeConversation?.id !== id) return;
+    closeConversationStream(); closeRunStream(); dispatch({type:'run.clear'});
+    dispatch({type:'conversations.snapshot', items:state.conversations.filter((room) => room.id !== id)});
+    clearConversationView(); renderConversations();
+  }
 }
 async function createAgent(event) {
   event.preventDefault(); els.agentError.textContent = ''; els.agentSubmit.disabled = true;
@@ -1182,7 +1338,73 @@ function openProjectSettings() {
   if (!state.project) return; els.settingsError.textContent = ''; els.memberForm.classList.add('hidden');
   els.capabilityGapForm.classList.add('hidden'); renderMembers(); renderProjectAgents(); renderCapabilityGaps();
   if (state.role === 'owner') loadAuditEvents();
+  const accountInvites = $('project-account-invitations');
+  if (accountInvites) {
+    accountInvites.open = false;
+    accountInvites.classList.toggle('hidden', !canManage());
+    $('project-account-invite-form').reset();
+    clearIssuedAccountInvitation();
+  }
   els.projectSettingsDialog.showModal();
+}
+function clearIssuedAccountInvitation() {
+  const label = $('project-account-invite-code');
+  if (!label) return;
+  label.querySelector('input').value = '';
+  label.classList.add('hidden');
+  $('project-account-invite-error').textContent = '';
+}
+function accountInvitationsPath(projectId) {
+  return `/api/v1/projects/${encodeURIComponent(projectId)}/account-invitations`;
+}
+async function loadAccountInvitations() {
+  if (!canManage() || !$('project-account-invitations').open || !els.projectSettingsDialog.open) return;
+  const projectId = state.project.id;
+  const container = $('project-account-invite-list');
+  const errorText = $('project-account-invite-error');
+  const current = () => els.projectSettingsDialog.open && state.project?.id === projectId && canManage();
+  try {
+    const path = accountInvitationsPath(projectId);
+    const {items} = await api(path);
+    if (!current()) return;
+    container.replaceChildren();
+    if (!items.length) container.append(roomElement('p', '暂无有效邀请码', 'muted'));
+    for (const invitation of items) {
+      const row = roomElement('div', '', 'settings-row');
+      const expires = formatTime(invitation.expires_at);
+      row.append(roomElement('span', `${invitation.username} · ${invitation.role} · ${expires} 到期`),
+        roomButton('撤销', async () => {
+          if (!current()) return;
+          try {
+            await api(`${path}/${encodeURIComponent(invitation.id)}`, {method: 'DELETE'});
+            if (current()) clearIssuedAccountInvitation();
+            await loadAccountInvitations();
+          } catch (error) { if (current()) errorText.textContent = error.message; }
+        }));
+      container.append(row);
+    }
+  } catch (error) { if (current()) errorText.textContent = error.message; }
+}
+async function issueAccountInvitation(event) {
+  event.preventDefault();
+  if (!canManage()) return;
+  const projectId = state.project.id;
+  const form = event.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  const current = () => els.projectSettingsDialog.open && state.project?.id === projectId && canManage();
+  clearIssuedAccountInvitation();
+  button.disabled = true;
+  try {
+    const request = Object.fromEntries(new FormData(form));
+    const {code} = await api(accountInvitationsPath(projectId), {method: 'POST', body: JSON.stringify(request)});
+    if (!current()) return;
+    const label = $('project-account-invite-code');
+    const input = label.querySelector('input');
+    input.value = code; label.classList.remove('hidden'); input.focus(); input.select();
+    form.reset();
+    await loadAccountInvitations();
+  } catch (error) { if (current()) $('project-account-invite-error').textContent = error.message; }
+  finally { button.disabled = false; }
 }
 function openCapabilityGapForm() {
   if (!canManage()) return;
@@ -1352,10 +1574,17 @@ function bindEvents() {
   });
   setInterval(refreshRoomReminderBadge, 15000);
   els.loginForm.addEventListener('submit', login); els.logout.addEventListener('click', logout); els.messageForm.addEventListener('submit', sendMessage);
+  $('show-account-signup')?.addEventListener('click', () => showAccountSetup('signup'));
+  $('show-account-bootstrap')?.addEventListener('click', () => showAccountSetup('bootstrap'));
+  $('account-setup-form')?.addEventListener('submit', submitAccountSetup);
+  $('account-setup-dialog')?.addEventListener('close', () => $('account-setup-form').reset());
   els.newConversation.addEventListener('click', createConversation); els.newAgent.addEventListener('click', showAgentDialog);
   els.newProject.addEventListener('click', openProjectDialog); els.projectSettings.addEventListener('click', openProjectSettings);
   els.projectSelect.addEventListener('change', () => selectProject(els.projectSelect.value)); els.projectForm.addEventListener('submit', createProject);
   els.agentForm.addEventListener('submit', createAgent); els.memberForm.addEventListener('submit', addMember);
+  $('project-account-invitations')?.addEventListener('toggle', () => void loadAccountInvitations());
+  $('project-account-invite-form')?.addEventListener('submit', issueAccountInvitation);
+  els.projectSettingsDialog.addEventListener('close', clearIssuedAccountInvitation);
   els.showMemberForm.addEventListener('click', () => els.memberForm.classList.toggle('hidden')); els.addOwnedAgent.addEventListener('click', addOwnedAgent);
   els.archiveProject.addEventListener('click', archiveCurrentProject); els.refreshAudit.addEventListener('click', loadAuditEvents);
   els.newCapabilityGap.addEventListener('click', openCapabilityGapForm); els.capabilityGapForm.addEventListener('submit', createCapabilityGap);
@@ -1363,6 +1592,7 @@ function bindEvents() {
   els.cancelButton.addEventListener('click', cancelRun); els.retryButton.addEventListener('click', retryRun);
   els.emptyAction.addEventListener('click', () => { if (!state.project) openProjectDialog(); else if (!state.projectAgents.length || !canWrite()) openProjectSettings(); else createConversation(); });
   els.agentSelect.addEventListener('change', () => { dispatch({type:'targetAgent.set', agentId:els.agentSelect.value}); if (state.project) localStorage.setItem(`workspace.targetAgent.${state.project.id}`, state.targetAgentId); applyPermissions(); });
+  $('mention-agent-button')?.addEventListener('click', insertSelectedMention);
   els.messageInput.addEventListener('input', autoResize);
   els.messageInput.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); els.messageForm.requestSubmit(); } });
   document.querySelectorAll('[data-close-dialog]').forEach((button) => { button.addEventListener('click', () => $(button.dataset.closeDialog)?.close()); });

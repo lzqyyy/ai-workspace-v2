@@ -22,6 +22,9 @@ public:
     CoreService& operator=(const CoreService&) = delete;
 
     Json provisionUser(const Json& body);
+    Json accountBootstrapStatus();
+    Json bootstrapAccount(const Json& body, const std::string& request_id);
+    Json acceptAccountInvitation(const Json& body, const std::string& request_id);
     Json login(const std::string& username, const std::string& password, const std::string& request_id);
     void checkRequestRate(const std::string& key, int limit);
     void pruneRequestRates();
@@ -36,6 +39,11 @@ public:
     Json getProject(const std::string& user_id, const std::string& project_id, const std::string& request_id);
     Json archiveProject(const std::string& user_id, const std::string& project_id, const std::string& request_id);
     Json listProjectMembers(const std::string& user_id, const std::string& project_id, const std::string& request_id);
+    Json listAccountInvitations(const std::string& user_id, const std::string& project_id, const std::string& request_id);
+    Json issueAccountInvitation(const std::string& user_id, const std::string& project_id, const Json& body,
+                                const std::string& request_id);
+    void revokeAccountInvitation(const std::string& user_id, const std::string& project_id,
+                                 const std::string& invitation_id, const std::string& request_id);
     Json listProjectAuditEvents(const std::string& user_id, const std::string& project_id, int limit,
                                 const std::string& request_id);
     Json listRoomAuditEvents(const std::string& user_id, const std::string& conversation_id, int limit,
@@ -79,6 +87,8 @@ public:
     Json listMessages(const std::string& user_id, const std::string& conversation_id, long long after_seq, int limit, const std::string& request_id);
     Json sendMessage(const std::string& user_id, const std::string& conversation_id, const Json& body,
                      const std::string& client_request_id, const std::string& request_id);
+    Json postRoomChat(const std::string& user_id, const std::string& conversation_id, const Json& body,
+                      const std::string& request_id);
     Json retryRun(const std::string& user_id, const std::string& run_id, const std::string& idempotency_key,
                   const std::string& request_id);
     Json startRoomRun(const std::string& user_id, const std::string& conversation_id, const Json& body,
@@ -109,6 +119,10 @@ public:
                                                   const std::string& action);
 
 private:
+    Json createAccount(PgSession& session, const Json& body);
+    Json openAccountSession(PgSession& session, const Json& user);
+    std::string insertOwnedProject(PgSession& session, const std::string& user_id, const std::string& name,
+                                   const std::optional<std::string>& description, const std::string& request_id);
     Json roomToolNames(PgSession& session, const std::string& conversation_id, const std::string& agent_id,
                        const std::string& initiator);
     void audit(PgSession& session, const std::string& actor_type, const std::string& actor_id,
@@ -136,6 +150,8 @@ private:
                             const std::string& status, const std::string& request_id);
     void enqueueRun(PgSession& session, const std::string& conversation_id, const std::string& run_id,
                     const std::string& agent_id, const std::string& user_id, const std::string& request_id);
+    void promoteRoomChat(PgSession& session, const std::string& project_id, const std::string& conversation_id);
+    void promoteNextRoomChat();
 
     Config config_;
     Database db_;

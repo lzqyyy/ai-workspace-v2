@@ -61,7 +61,7 @@ Core 启动并完成迁移后，从已有容器执行运维命令。密码经掩
 ## 3. 迁移
 
 - Core 启动时按文件名顺序执行 `db/migrations/*.sql`。
-- 所有迁移使用 `IF NOT EXISTS`、`ON CONFLICT` 和 `schema_migrations`，重复执行安全。
+- Core 用数据库级迁移锁串行启动迁移，并按 SQL 中记录的 `schema_migrations.version` 跳过已完成项。升级时先停用未使用该锁的旧 Core，避免历史迁移对新约束或数据重复执行。
 - 已合并迁移禁止修改，只能新增下一编号迁移。
 - 回滚应用使用上一镜像版本；数据库破坏性回滚必须先新增 ADR。
 

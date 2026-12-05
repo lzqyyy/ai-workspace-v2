@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <regex>
 
 namespace ws {
 
@@ -302,12 +303,25 @@ void Database::applyMigrations(const std::string& directory) const
     }
     std::sort(files.begin(), files.end());
     auto session = this->session();
+    // Use a dedicated connection so the session lock is released on success and failure.
+    session.reusable_ = false;
+    session.query("SELECT pg_advisory_lock(hashtext('ai-workspace-schema-migrations'))");
+    bool tracks_versions = session.query("SELECT to_regclass('schema_migrations') IS NOT NULL").get(0, 0) == "t";
+    const std::regex marker(R"(INSERT\s+INTO\s+schema_migrations\s*\(\s*version\s*\)\s+VALUES\s*\(\s*'([a-z0-9_]{1,32})'\s*\))",
+                            std::regex_constants::icase);
     for (const auto& file : files) {
         std::ifstream input(file, std::ios::binary);
         if (!input) throw ServiceError(500, "INTERNAL", "migration file is unreadable", true);
         const std::string sql((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        std::smatch match;
+        if (!std::regex_search(sql, match, marker))
+            throw ServiceError(500, "INTERNAL", "migration version is missing: " + file.filename().string());
+        const auto version = match[1].str();
         try {
+            if (tracks_versions && session.query("SELECT 1 FROM schema_migrations WHERE version=$1", {version}).rows())
+                continue;
             session.exec_script(sql);
+            tracks_versions = true;
         } catch (const ServiceError& e) {
             throw ServiceError(e.http_status, e.code, std::string(e.what()) + ": " + file.filename().string(), e.retryable);
         }

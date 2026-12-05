@@ -130,7 +130,8 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
     state.role = 'editor'; state.run = {runId:'other-run', conversationId:'conversation-1', ownerId:'user-b', targetAgentId:'agent-1', lastEventId:0, partial:''};
     applyPermissions();
   `, context);
-  assert.strictEqual(elements.get('message-input').disabled, true, 'active run must lock editor input');
+  assert.strictEqual(elements.get('message-input').disabled, false, 'editors can keep chatting during a run');
+  assert.strictEqual(elements.get('start-run-button').disabled, true, 'standalone runs stay locked during a run');
   assert.strictEqual(elements.get('cancel-button').classList.contains('hidden'), true, 'editor cannot cancel another member run');
   vm.runInContext("state.role = 'owner'; applyPermissions();", context);
   assert.strictEqual(elements.get('cancel-button').classList.contains('hidden'), false, 'owner can cancel any run');
@@ -197,20 +198,35 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
     state.activeConversation = {id:'conversation-1'}; state.messages = [];
     els.messageInput.value = 'hello shared conversation'; els.messageInput.style = {};
     beginRun = (...args) => { __beginArgs = args; };
+    const previousLoadMessages = loadMessages;
+    loadMessages = async () => { __historyCursor = state.messages.at(-1)?.seq || 0; };
     renderMessages = () => {};
     api = async (path, options) => {
       __sendCapture = {path, options};
-      return {message:{id:'message-1', sender_type:'user', content:'hello shared conversation'}, run_id:'run-1'};
+      return {message:{id:'message-1', seq:5, sender_type:'user', content:'hello shared conversation'}, run_id:'run-1'};
     };
     __beginArgs = null;
   `, context);
   await context.sendMessage({preventDefault() {}});
   const sendCapture = context.__sendCapture;
-  assert.strictEqual(sendCapture.path, '/api/v1/conversations/conversation-1/messages');
+  assert.strictEqual(sendCapture.path, '/api/v1/conversations/conversation-1/chat');
   const sendBody = JSON.parse(sendCapture.options.body);
-  assert.strictEqual(sendBody.target_agent_id, 'agent-1', 'send must include target_agent_id');
+  assert.deepStrictEqual(sendBody.mentioned_agent_ids, [], 'ordinary chat should not select an Agent');
   assert.ok(sendBody.client_request_id, 'send must include client_request_id');
-  assert.strictEqual(context.__beginArgs[0], 'run-1', 'send must start returned run');
+  assert.strictEqual(context.__beginArgs, null, 'ordinary chat should not start a Run');
+  assert.strictEqual(context.__historyCursor, 0, 'local chat response must not advance the history read cursor');
+  vm.runInContext(`
+    state.projectAgents = [{agent_id:'agent-1', agent:{name:'First'}}, {agent_id:'agent-2', agent:{name:'Second'}}];
+    els.messageInput.value = '@Second and @First, also @Second';
+    api = async (path, options) => {
+      __sendCapture = {path, options};
+      return {message:{id:'message-2',sender_type:'user'},targets:[{run_id:'run-1',agent_id:'agent-2',status:'queued'}]};
+    };
+  `, context);
+  await context.sendMessage({preventDefault() {}});
+  assert.deepStrictEqual(JSON.parse(context.__sendCapture.options.body).mentioned_agent_ids, ['agent-2', 'agent-1']);
+  assert.strictEqual(context.__beginArgs[0], 'run-1', 'chat with a queued target should start the returned Run');
+  vm.runInContext('loadMessages = previousLoadMessages', context);
 
   vm.runInContext(`
     state.project = {id:'project-1', status:'active'}; state.targetAgentId = 'agent-1'; state.conversations = [];

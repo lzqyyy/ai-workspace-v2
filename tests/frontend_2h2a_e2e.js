@@ -90,7 +90,7 @@ class CDP {
       await page.waitFor("document.getElementById('project-name').textContent !== '未选择 Project'",25000,`${page.label} project load`);
     }
     async function setAgent(page,agentId){ await page.evaluate(`(()=>{ const select=document.getElementById('agent-select'); select.value='${agentId}'; select.dispatchEvent(new Event('change',{bubbles:true})); return select.value; })()`); await page.waitFor(`document.getElementById('agent-select').value === '${agentId}'`,10000,`${page.label} target Agent`); }
-    async function sendInUi(page,prompt){ await page.evaluate(`(()=>{ const input=document.getElementById('message-input'); input.value=${JSON.stringify(prompt)}; document.getElementById('message-form').requestSubmit(); return true; })()`); }
+    async function sendInUi(page,prompt){ await page.evaluate(`(()=>{ const input=document.getElementById('message-input'); input.value=${JSON.stringify(prompt)}; input.setSelectionRange(input.value.length,input.value.length); document.getElementById('mention-agent-button').click(); document.getElementById('message-form').requestSubmit(); return true; })()`); }
 
     const ownerPage=await openPage(await launch('owner'),'owner');
     const editorPage=await openPage(await launch('editor'),'editor');
@@ -140,16 +140,18 @@ class CDP {
     await ownerPage.waitFor(`Array.from(document.querySelectorAll('.message.agent .message-meta strong')).some((node)=>node.textContent.includes('${editorAgent.name}'))`,30000,'editor Agent identity');
     const ownerSseUrls=ownerPage.cdp.events.filter((event)=>event.sessionId===ownerPage.session&&event.method==='Network.responseReceived'&&String(event.params?.response?.url||'').includes(`/api/v1/runs/`)&&String(event.params?.response?.url||'').includes('/events')).map((event)=>event.params.response.url);
     const sharedMessages=(await api(ownerPage,'GET',`/api/v1/conversations/${conversation.id}/messages`)).items;
-    const ownerRunId=sharedMessages.find((message)=>message.content===ownerPrompt)?.run_id;
-    const editorRunId=sharedMessages.find((message)=>message.content===editorPrompt)?.run_id;
+    const ownerChat = `${ownerPrompt} @${ownerAgent.name}`;
+    const editorChat = `${editorPrompt} @${editorAgent.name}`;
+    const ownerRunId=sharedMessages.find((message)=>message.content===ownerChat)?.run_id;
+    const editorRunId=sharedMessages.find((message)=>message.content===editorChat)?.run_id;
     assert.ok(ownerRunId&&editorRunId&&editorSseUrls.some((url)=>url.includes(ownerRunId)),'editor must subscribe to owner Run SSE');
     assert.ok(ownerRunId&&editorRunId&&ownerSseUrls.some((url)=>url.includes(editorRunId)),'owner must subscribe to editor Run SSE');
 
     const ownerResult=await ownerPage.evaluate(`(()=>({messages:Array.from(document.querySelectorAll('.message .message-content')).map((node)=>node.textContent),agents:Array.from(document.querySelectorAll('.message.agent .message-meta strong')).map((node)=>node.textContent),role:document.getElementById('role-badge').textContent}))()`);
     const editorResult=await editorPage.evaluate(`(()=>({messages:Array.from(document.querySelectorAll('.message .message-content')).map((node)=>node.textContent),agents:Array.from(document.querySelectorAll('.message.agent .message-meta strong')).map((node)=>node.textContent),role:document.getElementById('role-badge').textContent}))()`);
     assert.strictEqual(ownerResult.role,'owner'); assert.strictEqual(editorResult.role,'editor');
-    assert.ok(ownerResult.messages.includes(ownerPrompt)&&ownerResult.messages.includes(editorPrompt),JSON.stringify(ownerResult));
-    assert.ok(editorResult.messages.includes(ownerPrompt)&&editorResult.messages.includes(editorPrompt),JSON.stringify(editorResult));
+    assert.ok(ownerResult.messages.includes(ownerChat)&&ownerResult.messages.includes(editorChat),JSON.stringify(ownerResult));
+    assert.ok(editorResult.messages.includes(ownerChat)&&editorResult.messages.includes(editorChat),JSON.stringify(editorResult));
     assert.ok(ownerResult.agents.includes(ownerAgent.name)&&ownerResult.agents.includes(editorAgent.name),JSON.stringify(ownerResult));
     assert.ok(editorResult.agents.includes(ownerAgent.name)&&editorResult.agents.includes(editorAgent.name),JSON.stringify(editorResult));
 

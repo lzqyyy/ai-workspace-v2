@@ -143,7 +143,7 @@ queued -> running -> succeeded
 
 ## 6. Conversation 事件流 V1.0
 
-Conversation 事件流通知新 Run 和房间协作区变化。客户端收到 `run.available` 后，使用其中的 `run_id` 订阅既有 Run SSE。
+Conversation 事件流通知新聊天消息、新 Run 和房间协作区变化。客户端收到 `run.available` 后，使用其中的 `run_id` 订阅既有 Run SSE。
 
 ### 6.1 帧与游标
 
@@ -179,7 +179,11 @@ Payload 必填字段：
 
 Core 在房间协作区写操作、兑换房间码、Agent 创建提案或 Project 移除已受邀成员的同一事务内写入事件。`payload` 是空对象。客户端刷新已有的 `/workspace` 快照，继续使用原房间权限，并保留浏览器内的文档草稿及其基准版本。幂等重放 Agent 提案和失败的写入不会新增事件。
 
-### 6.4 授权与边界
+### 6.4 `chat.message.created`
+
+`/chat` 持久化聊天消息时写入一条事件，`payload` 是空对象。客户端按现有房间访问权限增量读取 `/messages`。幂等重放不重复发布。被点名的 Agent 实际进入活动队列时仍使用 `run.available`。
+
+### 6.5 授权与边界
 
 - Conversation 所属 Project 的 owner/editor/viewer 按房间可见性订阅。受邀房间只允许房主及已接受邀请的成员，viewer 只读。
 - 两条流在每次读取前重新检查授权。撤销邀请或移出 Project 后，下一次检查关闭已有流。直接连接授权失败返回 `403 FORBIDDEN`。

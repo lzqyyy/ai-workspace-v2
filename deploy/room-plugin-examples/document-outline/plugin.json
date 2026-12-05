@@ -1,0 +1,1 @@
+{"id":"document-outline","name":"文档大纲","version":"1.0.0","handler":"python","permission":"room.read","input":"document","agent_tool":true}

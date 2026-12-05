@@ -210,11 +210,21 @@ const char* kConversationColumns =
     "to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), c.visibility";
 
 // Callers provide a SQL parameter or a column expression and bind user input separately.
-std::string room_visible_to(const std::string& user)
+std::string room_member_visible_to(const std::string& user)
 {
     return "(c.visibility='project' OR c.owner_id=" + user +
            " OR EXISTS (SELECT 1 FROM conversation_invitations ci "
            "WHERE ci.conversation_id=c.id AND ci.user_id=" + user + " AND ci.accepted))";
+}
+
+std::string room_role_for(const std::string& user)
+{
+    return "workspace_room_role(c.id," + user + ")";
+}
+
+std::string room_visible_to(const std::string& user)
+{
+    return room_role_for(user) + " IS NOT NULL";
 }
 
 Json conversation_json(PgResult& r, int row)
@@ -222,7 +232,7 @@ Json conversation_json(PgResult& r, int row)
     return {{"id", r.get(row, 0)}, {"project_id", r.get(row, 1)}, {"owner_id", r.get(row, 2)},
             {"agent_id", r.get(row, 3)}, {"agent_name", r.get(row, 4)}, {"title", r.get(row, 5)},
             {"status", r.get(row, 6)}, {"created_at", r.get(row, 7)}, {"updated_at", r.get(row, 8)},
-            {"visibility", r.get(row, 9)}};
+            {"visibility", r.get(row, 9)}, {"room_role", r.get(row, 10)}};
 }
 
 Json audit_event_json(PgResult& r, int row)
@@ -301,6 +311,15 @@ bool project_action_changes_state(std::string_view action)
            action == "run.retry" || action == "run.cancel" || action == "agent.use" ||
            action == "capability_gap.create" || action == "capability_gap.update" ||
            action == "capability_gap.confirm";
+}
+
+bool room_role_allows(std::string_view role, std::string_view action)
+{
+    if (action == "audit.read") return role == "owner";
+    if (action == "room.write" || action == "message.send" || action == "run.start" ||
+        action == "run.cancel" || action == "run.retry" || action == "agent.use")
+        return role != "viewer";
+    return true;
 }
 
 void require_active_project(PgSession& session, const std::string& project_id)
@@ -430,11 +449,14 @@ std::string CoreService::requireRoomRole(PgSession& session, const std::string& 
                                         const std::string& conversation_id, const std::string& user_id,
                                         bool lock_project, const std::string& action, const std::string& request_id)
 {
-    const auto role = requireProjectRole(session, project_id, user_id, lock_project, action, request_id);
+    (void)requireProjectRole(session, project_id, user_id, lock_project, action, request_id);
     auto access = session.query(
-        "SELECT 1 FROM conversations c WHERE c.id=$1 AND c.project_id=$2 AND " + room_visible_to("$3"),
+        "SELECT " + room_role_for("$3") + " FROM conversations c WHERE c.id=$1 AND c.project_id=$2",
         {conversation_id, project_id, user_id});
-    if (access.rows() != 1) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+    if (access.rows() != 1 || access.is_null(0, 0))
+        throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+    const auto role = access.get(0, 0);
+    if (!room_role_allows(role, action)) throw ServiceError(403, "FORBIDDEN", "room role does not permit this action");
     return role;
 }
 
@@ -449,7 +471,7 @@ std::string CoreService::requireProjectAgent(PgSession& session, const std::stri
         "JOIN project_members owner_pm ON owner_pm.project_id=pa.project_id AND owner_pm.user_id=a.owner_id "
         "WHERE pa.project_id=$1 AND pa.agent_id=$2 AND a.status='active' AND "
         "(NULLIF($3,'') IS NULL OR EXISTS (SELECT 1 FROM conversations c "
-        "WHERE c.id=NULLIF($3,'')::uuid AND c.project_id=pa.project_id AND " + room_visible_to("a.owner_id") + "))",
+        "WHERE c.id=NULLIF($3,'')::uuid AND c.project_id=pa.project_id AND " + room_member_visible_to("a.owner_id") + "))",
         {project_id, agent_id, conversation_id});
     if (r.rows() != 1) {
         auditDenied(user_id, attempted_action, project_id, request_id);
@@ -458,38 +480,209 @@ std::string CoreService::requireProjectAgent(PgSession& session, const std::stri
     return r.get(0, 0);
 }
 
-Json CoreService::provisionUser(const Json& body)
+namespace {
+
+std::string account_username(const Json& body)
 {
-    for (const auto& [field, value] : body.items()) {
-        if (field != "username" && field != "display_name" && field != "password")
-            throw ServiceError(400, "VALIDATION_FAILED", "unexpected account input field");
-    }
     const auto username = trim(json_string(body, "username"));
-    const auto display_name = trim(json_string(body, "display_name", username));
-    const auto password = json_string(body, "password");
-    require_text(username, "username", 80);
-    require_text(display_name, "display_name", 120);
-    require_text(password, "password", 200);
-    if (username.size() < 3 || username.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+    if (username.size() < 3 || username.size() > 80 ||
+        username.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
             != std::string::npos || username.front() == '.' || username.front() == '_' || username.front() == '-')
         throw ServiceError(400, "VALIDATION_FAILED", "username must start with a letter or digit and contain 3-80 username characters");
+    return username;
+}
+
+bool account_bootstrap_pending(PgSession& session)
+{
+    return session.query(
+        "SELECT 1 FROM web_account_bootstrap WHERE singleton AND completed_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM users WHERE id NOT IN "
+        "('00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000102'))").rows() == 1;
+}
+
+Json account_invitation(const PgResult& row, int index)
+{
+    return {{"id", row.get(index, 0)}, {"username", row.get(index, 1)}, {"role", row.get(index, 2)},
+            {"expires_at", row.get(index, 3)}};
+}
+
+constexpr auto account_invitation_columns =
+    "id::text,username,role,to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')";
+
+} // namespace
+
+Json CoreService::createAccount(PgSession& s, const Json& body)
+{
+    const auto username = account_username(body);
+    const auto display_name = trim(json_string(body, "display_name", username));
+    const auto password = json_string(body, "password");
+    require_text(display_name, "display_name", 120);
+    require_text(password, "password", 200);
     if (display_name.find('\0') != std::string::npos || password.find('\0') != std::string::npos ||
         utf8_codepoint_length(password) < 8)
         throw ServiceError(400, "VALIDATION_FAILED", "invalid display name or password");
-    const auto password_hash = hash_password(password);
     const auto id = uuid4();
+    const auto inserted = s.query(
+        "INSERT INTO users(id,username,display_name,password_hash) VALUES($1,$2,$3,$4) "
+        "ON CONFLICT DO NOTHING RETURNING id", {id, username, display_name, hash_password(password)});
+    if (inserted.rows() != 1) throw ServiceError(409, "CONFLICT", "username is already in use");
+    return {{"id", id}, {"username", username}, {"display_name", display_name}};
+}
+
+Json CoreService::provisionUser(const Json& body)
+{
+    require_allowed_fields(body, {"username", "display_name", "password"});
+    auto s = db_.session();
+    s.begin();
+    auto user = createAccount(s, body);
+    audit(s, "system", {}, "auth.provision_user", "user", user["id"].get<std::string>(), "success", uuid4());
+    s.commit();
+    return user;
+}
+
+Json CoreService::openAccountSession(PgSession& s, const Json& user)
+{
+    const auto token = random_bytes_hex(32);
+    s.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' seconds')::interval)",
+            {uuid4(), user["id"].get<std::string>(), sha256_hex(token), std::to_string(config_.session_ttl_seconds)});
+    return {{"user", user}, {"token", token}};
+}
+
+Json CoreService::accountBootstrapStatus()
+{
+    if (config_.account_bootstrap_key.empty()) return {{"available", false}};
+    auto s = db_.session();
+    return {{"available", account_bootstrap_pending(s)}};
+}
+
+Json CoreService::bootstrapAccount(const Json& body, const std::string& request_id)
+{
+    require_allowed_fields(body, {"username", "display_name", "password", "project_name", "code"});
+    const auto project_name = trim(json_string(body, "project_name"));
+    require_text(project_name, "project_name", 120);
+    if (project_name.find('\0') != std::string::npos)
+        throw ServiceError(400, "VALIDATION_FAILED", "project name contains an invalid character");
+    const auto code = trim(json_string(body, "code"));
+    if (config_.account_bootstrap_key.empty())
+        throw ServiceError(403, "FORBIDDEN", "web account setup is disabled");
+    auto s = db_.session();
+    if (code.size() != config_.account_bootstrap_key.size() ||
+        CRYPTO_memcmp(code.data(), config_.account_bootstrap_key.data(), code.size()) != 0) {
+        audit(s, "system", {}, "auth.bootstrap", "user", {}, "denied", request_id);
+        throw ServiceError(403, "FORBIDDEN", "web account setup code is invalid");
+    }
+    s.begin();
+    // Serialize setup with other account inserts, including the operator CLI.
+    s.query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE");
+    if (!account_bootstrap_pending(s))
+        throw ServiceError(409, "CONFLICT", "web account setup is already closed");
+    const auto user = createAccount(s, body);
+    const auto id = user["id"].get<std::string>();
+    const auto project_id = insertOwnedProject(s, id, project_name, std::nullopt, request_id);
+    auto result = openAccountSession(s, user);
+    result["project_id"] = project_id;
+    s.query("UPDATE web_account_bootstrap SET completed_at=clock_timestamp() WHERE singleton");
+    audit(s, "user", id, "auth.bootstrap", "project", project_id, "success", request_id);
+    s.commit();
+    return result;
+}
+
+Json CoreService::listAccountInvitations(const std::string& user_id, const std::string& project_id,
+                                        const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    auto s = db_.session();
+    requireProjectRole(s, project_id, user_id, false, "project.member.add", request_id);
+    const auto rows = s.query(std::string("SELECT ") + account_invitation_columns +
+        " FROM project_account_invitations WHERE project_id=$1 AND expires_at>clock_timestamp() "
+        "ORDER BY expires_at DESC,id LIMIT 100", {project_id});
+    Json items = Json::array();
+    for (int row = 0; row < rows.rows(); ++row) items.push_back(account_invitation(rows, row));
+    return {{"items", items}};
+}
+
+Json CoreService::issueAccountInvitation(const std::string& user_id, const std::string& project_id, const Json& body,
+                                        const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    require_allowed_fields(body, {"username", "role"});
+    const auto username = lower(account_username(body));
+    const auto role = json_string(body, "role");
+    if (role != "editor" && role != "viewer")
+        throw ServiceError(400, "VALIDATION_FAILED", "role must be editor or viewer");
+    auto s = db_.session();
+    s.begin();
+    requireProjectRole(s, project_id, user_id, true, "project.member.add", request_id);
+    require_active_project(s, project_id);
+    if (s.query("SELECT 1 FROM users WHERE lower(username)=$1", {username}).rows() != 0)
+        throw ServiceError(409, "CONFLICT", "this username already has an account");
+    const auto code = random_bytes_hex(32);
+    auto invite = s.query(
+        "INSERT INTO project_account_invitations(id,project_id,username,role,issuer_id,code_hash,expires_at) "
+        "VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+interval '72 hours') "
+        "ON CONFLICT (project_id,username) DO UPDATE SET role=excluded.role,issuer_id=excluded.issuer_id,"
+        "code_hash=excluded.code_hash,expires_at=excluded.expires_at RETURNING " + std::string(account_invitation_columns),
+        {uuid4(), project_id, username, role, user_id, sha256_hex(code)});
+    auto result = account_invitation(invite, 0);
+    result["code"] = code;
+    audit(s, "user", user_id, "project.account_invitation.issue", "project", project_id, "success", request_id, {{"role", role}});
+    s.commit();
+    return result;
+}
+
+void CoreService::revokeAccountInvitation(const std::string& user_id, const std::string& project_id,
+                                         const std::string& invitation_id, const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    require_uuid(invitation_id, "invitation_id");
+    auto s = db_.session();
+    s.begin();
+    requireProjectRole(s, project_id, user_id, true, "project.member.add", request_id);
+    require_active_project(s, project_id);
+    if (s.query("DELETE FROM project_account_invitations WHERE id=$1 AND project_id=$2 RETURNING id",
+                {invitation_id, project_id}).rows() != 1)
+        throw ServiceError(404, "NOT_FOUND", "account invitation is not available");
+    audit(s, "user", user_id, "project.account_invitation.revoke", "project", project_id, "success", request_id);
+    s.commit();
+}
+
+Json CoreService::acceptAccountInvitation(const Json& body, const std::string& request_id)
+{
+    require_allowed_fields(body, {"code", "username", "display_name", "password"});
+    const auto username = lower(account_username(body));
+    const auto code = trim(json_string(body, "code"));
+    if (code.size() != 64 || code.find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid account invitation code format");
+    const auto hash = sha256_hex(code);
     auto s = db_.session();
     s.begin();
     try {
-        const auto inserted = s.query(
-            "INSERT INTO users(id,username,display_name,password_hash) VALUES($1,$2,$3,$4) "
-            "ON CONFLICT DO NOTHING RETURNING id", {id, username, display_name, password_hash});
-        if (inserted.rows() != 1) throw ServiceError(409, "CONFLICT", "username is already in use");
-        audit(s, "system", {}, "auth.provision_user", "user", id, "success", uuid4());
+        const auto project = s.query(
+            "SELECT p.id::text FROM projects p JOIN project_account_invitations i ON i.project_id=p.id "
+            "WHERE i.code_hash=$1 AND i.username=$2 AND p.status='active' FOR UPDATE OF p", {hash, username});
+        if (project.rows() != 1) throw ServiceError(403, "FORBIDDEN", "account invitation is not available");
+        const auto project_id = project.get(0, 0);
+        const auto invite = s.query(
+            "DELETE FROM project_account_invitations i USING project_members m,users u "
+            "WHERE i.project_id=$1 AND i.code_hash=$2 AND i.username=$3 AND i.expires_at>clock_timestamp() "
+            "AND m.project_id=i.project_id AND m.user_id=i.issuer_id AND m.role='owner' "
+            "AND u.id=i.issuer_id AND u.status='active' RETURNING i.issuer_id::text,i.role",
+            {project_id, hash, username});
+        if (invite.rows() != 1) throw ServiceError(403, "FORBIDDEN", "account invitation is not available");
+        const auto user = createAccount(s, body);
+        const auto id = user["id"].get<std::string>();
+        const auto role = invite.get(0, 1);
+        s.query("INSERT INTO project_members(project_id,user_id,role,added_by_user_id) VALUES($1,$2,$3,$4)",
+                {project_id, id, role, invite.get(0, 0)});
+        auto result = openAccountSession(s, user);
+        result["project_id"] = project_id;
+        audit(s, "user", id, "project.account_invitation.redeem", "project", project_id, "success", request_id, {{"role", role}});
         s.commit();
-        return {{"id", id}, {"username", username}, {"display_name", display_name}};
-    } catch (...) {
+        return result;
+    } catch (const ServiceError& error) {
         s.rollback();
+        if (error.http_status == 403)
+            audit(s, "system", {}, "auth.account_invitation.redeem", "user", {}, "denied", request_id);
         throw;
     }
 }
@@ -506,11 +699,9 @@ Json CoreService::login(const std::string& username, const std::string& password
         throw ServiceError(401, "AUTH_INVALID", "invalid username or password");
     }
     const std::string user_id = r.get(0, 0);
-    const std::string token = random_bytes_hex(32);
-    s.query("INSERT INTO sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' seconds')::interval)",
-            {uuid4(), user_id, sha256_hex(token), std::to_string(config_.session_ttl_seconds)});
+    auto result = openAccountSession(s, {{"id", user_id}, {"username", username}, {"display_name", r.get(0, 2)}});
     audit(s, "user", user_id, "auth.login", "session", {}, "success", request_id);
-    return {{"user", {{"id", user_id}, {"username", username}, {"display_name", r.get(0, 2)}}}, {"token", token}};
+    return result;
 }
 
 void CoreService::logout(const std::string& token, const std::string& user_id, const std::string& request_id)
@@ -626,17 +817,11 @@ Json CoreService::createProject(const std::string& user_id, const Json& body, co
             throw ServiceError(400, "VALIDATION_FAILED", "description is too long");
     }
 
-    const std::string project_id = uuid4();
     auto s = db_.session();
     s.begin();
     try {
-        s.query("INSERT INTO projects(id,name,description,created_by_user_id) VALUES($1,$2,$3,$4)",
-                {project_id, name,
-                 description.is_null() ? std::nullopt : std::optional<std::string>(description.get<std::string>()),
-                 user_id});
-        s.query("INSERT INTO project_members(project_id,user_id,role,added_by_user_id) VALUES($1,$2,'owner',$2)",
-                {project_id, user_id});
-        audit(s, "user", user_id, "project.create", "project", project_id, "success", request_id);
+        const auto project_id = insertOwnedProject(s, user_id, name,
+            description.is_null() ? std::nullopt : std::optional<std::string>(description.get<std::string>()), request_id);
         auto project = s.query(std::string("SELECT ") + kProjectColumns + " FROM projects p WHERE p.id=$1",
                                {project_id});
         s.commit();
@@ -645,6 +830,17 @@ Json CoreService::createProject(const std::string& user_id, const Json& body, co
         s.rollback();
         throw;
     }
+}
+
+std::string CoreService::insertOwnedProject(PgSession& s, const std::string& user_id, const std::string& name,
+                                           const std::optional<std::string>& description, const std::string& request_id)
+{
+    const auto id = uuid4();
+    s.query("INSERT INTO projects(id,name,description,created_by_user_id) VALUES($1,$2,$3,$4)",
+            {id, name, description, user_id});
+    s.query("INSERT INTO project_members(project_id,user_id,role,added_by_user_id) VALUES($1,$2,'owner',$2)", {id, user_id});
+    audit(s, "user", user_id, "project.create", "project", id, "success", request_id);
+    return id;
 }
 
 Json CoreService::getProject(const std::string& user_id, const std::string& project_id,
@@ -724,9 +920,9 @@ Json CoreService::listProjectAuditEvents(const std::string& user_id, const std::
         "FROM audit_events ae WHERE "
         "(ae.resource_type='project' AND ae.resource_id=$1::text) OR "
         "(ae.resource_type='conversation' AND EXISTS (SELECT 1 FROM conversations c "
-        "WHERE c.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_visible_to("$3") + ")) OR "
+        "WHERE c.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_member_visible_to("$3") + ")) OR "
         "(ae.resource_type='run' AND EXISTS (SELECT 1 FROM runs r JOIN conversations c ON c.id=r.conversation_id "
-        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_visible_to("$3") + ")) OR "
+        "WHERE r.id::text=ae.resource_id AND c.project_id=$1::uuid AND " + room_member_visible_to("$3") + ")) OR "
         "(ae.resource_type='capability_gap' AND EXISTS (SELECT 1 FROM capability_gaps g "
         "WHERE g.id::text=ae.resource_id AND g.project_id=$1::uuid)) "
         "ORDER BY ae.created_at DESC,ae.id DESC LIMIT $2::int",
@@ -1126,7 +1322,7 @@ Json CoreService::listConversations(const std::string& user_id, const std::strin
 {
     auto s = db_.session();
     auto r = s.query(
-        std::string("SELECT ") + kConversationColumns +
+        std::string("SELECT ") + kConversationColumns + "," + room_role_for("$1") +
             " FROM conversations c JOIN agents a ON a.id=c.agent_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
             "WHERE pm.user_id=$1 AND " + room_visible_to("$1") + " ORDER BY c.updated_at DESC, c.id",
@@ -1144,7 +1340,7 @@ Json CoreService::listProjectConversations(const std::string& user_id, const std
     requireProjectRole(s, project_id, user_id, false,
                        "conversation.list", request_id);
     auto r = s.query(
-        std::string("SELECT ") + kConversationColumns +
+        std::string("SELECT ") + kConversationColumns + "," + room_role_for("$2") +
             " FROM conversations c JOIN agents a ON a.id=c.agent_id "
             "WHERE c.project_id=$1 AND " + room_visible_to("$2") + " ORDER BY c.updated_at DESC, c.id",
         {project_id, user_id});
@@ -1175,9 +1371,9 @@ Json CoreService::createConversation(const std::string& user_id, const Json& bod
             "INSERT INTO conversations(id,owner_id,agent_id,project_id,title) VALUES($1,$2,$3,$4,$5)",
             {id, user_id, agent_id, project_id, title});
         auto conversation = s.query(
-            std::string("SELECT ") + kConversationColumns +
+            std::string("SELECT ") + kConversationColumns + "," + room_role_for("$2") +
                 " FROM conversations c JOIN agents a ON a.id=c.agent_id WHERE c.id=$1",
-            {id});
+            {id, user_id});
         audit(s, "user", user_id, "conversation.create", "conversation", id, "success", request_id,
               {{"project_id", project_id}, {"agent_id", agent_id}});
         s.commit();
@@ -1217,9 +1413,9 @@ Json CoreService::createProjectConversation(const std::string& user_id, const st
             "INSERT INTO conversations(id,owner_id,agent_id,project_id,title,visibility) VALUES($1,$2,$3,$4,$5,$6)",
             {id, user_id, agent_id, project_id, title, visibility});
         auto conversation = s.query(
-            std::string("SELECT ") + kConversationColumns +
+            std::string("SELECT ") + kConversationColumns + "," + room_role_for("$2") +
                 " FROM conversations c JOIN agents a ON a.id=c.agent_id WHERE c.id=$1",
-            {id});
+            {id, user_id});
         audit(s, "user", user_id, "conversation.create", "conversation", id, "success", request_id,
               {{"project_id", project_id}, {"agent_id", agent_id}, {"role", role}});
         s.commit();
@@ -1271,7 +1467,7 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
         const std::string duplicate_sql = std::string("SELECT ") + kMessageColumns +
             ",r.id::text,r.status,r.agent_id::text FROM messages m JOIN runs r ON r.id=m.run_id "
             "WHERE m.conversation_id=$1 AND m.sender_id=$2 AND m.client_request_id=$3 "
-            "AND m.sender_type='user' LIMIT 1";
+            "AND m.sender_type='user' AND m.chat_mentions IS NULL LIMIT 1";
         auto duplicate_json = [](PgResult& existing) {
             return Json{{"message", message_json(existing, 0)}, {"run_id", existing.get(0, 10)},
                         {"status", existing.get(0, 11)}, {"target_agent_id", existing.get(0, 12)},
@@ -1304,6 +1500,9 @@ Json CoreService::sendMessage(const std::string& user_id, const std::string& con
             s.commit();
             return duplicate_json(existing);
         }
+        if (s.query("SELECT 1 FROM messages WHERE conversation_id=$1 AND sender_id=$2 AND client_request_id=$3 "
+                    "AND sender_type='user' AND chat_mentions IS NOT NULL", {conversation_id, user_id, client_request_id}).rows())
+            throw ServiceError(409, "CONFLICT", "client_request_id is already used by room chat");
 
         const std::string provider_id = requireProjectAgent(
             s, project_id, target_agent_id, user_id, "message.send", request_id, conversation_id);
@@ -1360,6 +1559,138 @@ void CoreService::enqueueRun(PgSession& s, const std::string& conversation_id, c
     s.query("INSERT INTO jobs(id,run_id,status) VALUES($1,$2,'queued')", {uuid4(), run_id});
     appendRunAvailable(s, conversation_id, run_id, agent_id, user_id, "queued", request_id);
     s.query("UPDATE conversations SET updated_at=now() WHERE id=$1", {conversation_id});
+}
+
+Json CoreService::postRoomChat(const std::string& user_id, const std::string& conversation_id, const Json& body,
+                               const std::string& request_id)
+{
+    require_uuid(conversation_id, "conversation_id");
+    require_allowed_fields(body, {"content", "client_request_id", "mentioned_agent_ids"});
+    const auto content = json_string(body, "content");
+    const auto key = json_string(body, "client_request_id");
+    require_text(content, "content", 32000);
+    if (content.find('\0') != std::string::npos || key.find('\0') != std::string::npos ||
+        utf8_codepoint_length(key) < 8 || utf8_codepoint_length(key) > 100)
+        throw ServiceError(400, "VALIDATION_FAILED", "invalid chat content or client_request_id");
+    auto mentions = body.value("mentioned_agent_ids", Json::array());
+    if (!mentions.is_array() || mentions.size() > 8)
+        throw ServiceError(400, "VALIDATION_FAILED", "mentioned_agent_ids must be an array of at most 8 Agent IDs");
+    std::unordered_set<std::string> unique;
+    for (auto& id : mentions) {
+        if (!id.is_string()) throw ServiceError(400, "VALIDATION_FAILED", "mentioned Agent ID must be a UUID");
+        const auto agent = lower(id.get<std::string>());
+        require_uuid(agent, "mentioned_agent_ids");
+        if (!unique.insert(agent).second)
+            throw ServiceError(400, "VALIDATION_FAILED", "mentioned Agent IDs must be unique");
+        id = agent;
+    }
+    auto s = db_.session();
+    s.begin();
+    try {
+        const auto room = s.query("SELECT project_id::text,status FROM conversations WHERE id=$1", {conversation_id});
+        if (!room.rows()) throw ServiceError(403, "FORBIDDEN", "conversation is not accessible");
+        const auto project = room.get(0, 0);
+        requireRoomRole(s, project, conversation_id, user_id, true, "message.send", request_id);
+        require_active_project(s, project);
+        if (room.get(0, 1) != "active") throw ServiceError(409, "CONFLICT", "conversation is archived");
+        const auto find_message = [&]() {
+            return s.query(std::string("SELECT ") + kMessageColumns + ",m.chat_mentions::text FROM messages m "
+                           "WHERE m.conversation_id=$1 AND m.sender_id=$2 AND m.client_request_id=$3 AND m.sender_type='user'",
+                           {conversation_id, user_id, key});
+        };
+        auto message = find_message();
+        const bool duplicate = message.rows() == 1;
+        if (duplicate) {
+            if (message.is_null(0, 10) || message.get(0, 6) != content || Json::parse(message.get(0, 10)) != mentions)
+                throw ServiceError(409, "CONFLICT", "client_request_id is already used by another message");
+        } else {
+            if (!mentions.empty()) {
+                const auto pending = s.query("SELECT count(*)::text FROM conversation_chat_targets "
+                                             "WHERE conversation_id=$1 AND run_id IS NULL AND NOT skipped", {conversation_id});
+                if (std::stoul(pending.get(0, 0)) + mentions.size() > 32)
+                    throw ServiceError(409, "CONFLICT", "too many pending Agent mentions in this room");
+                for (const auto& agent : mentions)
+                    requireProjectAgent(s, project, agent.get<std::string>(), user_id, "message.send", request_id, conversation_id);
+            }
+            const auto id = uuid4();
+            s.query("INSERT INTO messages(id,conversation_id,sender_type,sender_id,role,content,client_request_id,chat_mentions) "
+                    "VALUES($1,$2,'user',$3,'user',$4,$5,$6::jsonb)", {id, conversation_id, user_id, content, key, mentions.dump()});
+            int position = 0;
+            for (const auto& agent : mentions)
+                s.query("INSERT INTO conversation_chat_targets(conversation_id,message_id,position,agent_id,request_id) "
+                        "VALUES($1,$2,$3,$4,$5)", {conversation_id, id, std::to_string(++position), agent.get<std::string>(), request_id});
+            s.query("UPDATE conversations SET updated_at=now() WHERE id=$1", {conversation_id});
+            appendConversationEvent(s, conversation_id, "chat.message.created", Json::object(), request_id);
+            audit(s, "user", user_id, "chat.message.create", "conversation", conversation_id, "success", request_id,
+                  {{"message_id", id}, {"mention_count", mentions.size()}});
+            if (!mentions.empty()) promoteRoomChat(s, project, conversation_id);
+            message = find_message();
+        }
+        auto rows = s.query("SELECT t.agent_id::text,t.run_id::text,COALESCE(r.status,CASE WHEN t.skipped THEN 'skipped' ELSE 'pending' END) "
+                            "FROM conversation_chat_targets t LEFT JOIN runs r ON r.id=t.run_id "
+                            "WHERE t.message_id=$1 ORDER BY t.position", {message.get(0, 0)});
+        Json targets = Json::array();
+        for (int row = 0; row < rows.rows(); ++row)
+            targets.push_back({{"agent_id", rows.get(row, 0)}, {"run_id", rows.is_null(row, 1) ? Json(nullptr) : Json(rows.get(row, 1))},
+                               {"status", rows.get(row, 2)}});
+        auto result = Json{{"message", message_json(message, 0)}, {"targets", targets}, {"duplicate", duplicate}};
+        s.commit();
+        return result;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
+}
+
+void CoreService::promoteRoomChat(PgSession& s, const std::string& project, const std::string& room)
+{
+    // Callers hold the project row lock. Only the first eligible pending mention can become an active Run.
+    const auto target = s.query(
+        "SELECT t.message_id::text,m.sender_id::text,t.agent_id::text,t.request_id "
+        "FROM conversation_chat_targets t JOIN messages m ON m.id=t.message_id "
+        "WHERE t.conversation_id=$1 AND t.run_id IS NULL AND NOT t.skipped AND NOT EXISTS ("
+        "SELECT 1 FROM runs WHERE conversation_id=$1 AND status IN ('queued','running')) "
+        "ORDER BY m.seq,t.position LIMIT 1", {room});
+    if (!target.rows()) return;
+    const auto message = target.get(0, 0), user = target.get(0, 1), agent = target.get(0, 2), request = target.get(0, 3);
+    std::string provider;
+    try {
+        requireRoomRole(s, project, room, user, false, "message.send", request);
+        provider = requireProjectAgent(s, project, agent, user, "message.send", request, room);
+    } catch (const ServiceError& error) {
+        if (error.code != "FORBIDDEN") throw;
+        s.query("UPDATE conversation_chat_targets SET skipped=true WHERE message_id=$1 AND agent_id=$2", {message, agent});
+        audit(s, "user", user, "chat.mention.skip", "conversation", room, "denied", request,
+              {{"message_id", message}, {"agent_id", agent}});
+        return;
+    }
+    const auto id = uuid4();
+    s.query("INSERT INTO runs(id,conversation_id,agent_id,trigger_message_id,model_provider_id,status,initiated_by_user_id) "
+            "VALUES($1,$2,$3,$4,$5,'queued',$6)", {id, room, agent, message, provider, user});
+    s.query("UPDATE conversation_chat_targets SET run_id=$1 WHERE message_id=$2 AND agent_id=$3", {id, message, agent});
+    s.query("UPDATE messages SET run_id=$1 WHERE id=$2", {id, message});
+    enqueueRun(s, room, id, agent, user, request);
+    audit(s, "user", user, "run.start", "run", id, "success", request,
+          {{"conversation_id", room}, {"agent_id", agent}, {"initiated_by_user_id", user}});
+}
+
+void CoreService::promoteNextRoomChat()
+{
+    auto s = db_.session();
+    s.begin();
+    try {
+        const auto room = s.query(
+            "SELECT p.id::text,c.id::text FROM conversation_chat_targets t JOIN messages m ON m.id=t.message_id "
+            "JOIN conversations c ON c.id=t.conversation_id JOIN projects p ON p.id=c.project_id "
+            "WHERE t.run_id IS NULL AND NOT t.skipped AND c.status='active' AND p.status='active' AND NOT EXISTS ("
+            "SELECT 1 FROM runs WHERE conversation_id=c.id AND status IN ('queued','running')) "
+            "ORDER BY m.seq,t.position LIMIT 1 FOR UPDATE OF p SKIP LOCKED");
+        if (room.rows()) promoteRoomChat(s, room.get(0, 0), room.get(0, 1));
+        s.commit();
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
 }
 
 Json CoreService::startRoomRun(const std::string& user_id, const std::string& conversation_id,
@@ -1680,6 +2011,7 @@ Json CoreService::health()
 Json CoreService::claimNextJob(const std::string& worker_id, const std::string& request_id)
 {
     if (trim(worker_id).empty()) throw ServiceError(400, "VALIDATION_FAILED", "worker_id is required");
+    promoteNextRoomChat();
     for (int loop = 0; loop < 5; ++loop) {
         auto s = db_.session();
         s.begin();
@@ -1765,10 +2097,8 @@ Json CoreService::getExecutionContext(const std::string& job_id, const std::stri
         "JOIN agents a ON a.id=r.agent_id "
         "JOIN model_providers p ON p.id=r.model_provider_id WHERE j.id=$1 AND r.id=$2 "
         "AND j.lease_token=$3 AND j.status='running' AND j.lease_until>now() "
-        "AND (r.cancel_requested OR c.visibility='project' OR ("
-        "EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=c.project_id AND pm.user_id=a.owner_id) AND "
-        "EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=c.project_id AND pm.user_id=r.initiated_by_user_id) AND "
-        + room_visible_to("a.owner_id") + " AND " + room_visible_to("r.initiated_by_user_id") + "))",
+        "AND (r.cancel_requested OR (" + room_role_for("r.initiated_by_user_id") + " <> 'viewer' AND "
+        + room_visible_to("a.owner_id") + " AND " + room_member_visible_to("a.owner_id") + "))",
         {job_id, run_id, lease_token});
     if (r.rows() != 1) throw ServiceError(409, "JOB_LEASE_INVALID", "job lease is invalid or expired", true);
     if (r.get(0, 14) == "t") throw ServiceError(409, "RUN_CANCELLED", "run cancellation requested");
@@ -1973,14 +2303,14 @@ std::pair<bool, std::string> CoreService::checkPermission(const std::string& act
             {project_id, resource_id, actor_user_id});
     } else if (resource_type == "CONVERSATION") {
         r = s.query(
-            "SELECT pm.role,p.status FROM conversations c "
+            "SELECT pm.role,p.status,NULL::text," + room_role_for("$3") + " FROM conversations c "
             "JOIN projects p ON p.id=c.project_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
             "WHERE c.project_id=$1 AND c.id=$2 AND pm.user_id=$3 AND " + room_visible_to("$3"),
             {project_id, resource_id, actor_user_id});
     } else if (resource_type == "RUN") {
         r = s.query(
-            "SELECT pm.role,p.status,r.initiated_by_user_id::text "
+            "SELECT pm.role,p.status,r.initiated_by_user_id::text," + room_role_for("$3") + " "
             "FROM runs r JOIN conversations c ON c.id=r.conversation_id "
             "JOIN projects p ON p.id=c.project_id "
             "JOIN project_members pm ON pm.project_id=c.project_id "
@@ -1992,6 +2322,8 @@ std::pair<bool, std::string> CoreService::checkPermission(const std::string& act
     if (r.rows() != 1) return {false, "not a project member or resource is outside this project"};
     const std::string role = r.get(0, 0);
     if (!project_role_allows(role, action)) return {false, "project role does not permit this action"};
+    if (r.columns() == 4 && !room_role_allows(r.get(0, 3), action))
+        return {false, "room role does not permit this action"};
     if ((action == "run.cancel" || action == "run.retry") && role != "owner" &&
         r.get(0, 2) != actor_user_id) {
         return {false, "editors may only act on their own runs"};

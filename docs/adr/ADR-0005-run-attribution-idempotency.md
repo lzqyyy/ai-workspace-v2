@@ -55,3 +55,6 @@
 - 数据库从迁移 `007` 增至 `008`；2026-11-26 再增至 `010_single_active_run`。
 - 新增/修改的测试必须覆盖：`client_request_id` 缺失、header/body 不一致、不同用户同 key、owner retry editor Run 后的归属、2H+2A 与迁移重放。
 - 2026-12-04 增量使用 REST 1.13.0、Proto 1.5.0 和迁移 021。独立 Run 按房间和发起者对 `client_request_id` 去重，保存独立提示词和启动时的会话序号。已有消息触发 Run 继续关联原消息。独立 Run 的重试复用原输入及历史截点。先升级 Worker，再部署启用此入口的 Core。
+## 2026-12-05 房间聊天扩展
+
+REST 1.16.0 新增 `/chat`。消息仍以房间、发送人和客户端请求 ID 去重。Core 在同事务保存消息、点名顺序和 Conversation 事件。每个持久化点名在轮到时复查发起人、Agent Owner 和 Project Agent，然后原子创建 Run 与 Job。序列以消息序号和点名位置排序，现有活动 Run 的唯一索引继续限制并发。原 `/messages` 的单目标请求和响应仍可用于旧客户端。

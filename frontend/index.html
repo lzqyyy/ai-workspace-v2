@@ -33,6 +33,10 @@
           <label>密码<input id="password" name="password" type="password" autocomplete="current-password" value="demo1234" minlength="8" required></label>
           <button id="login-button" class="button primary wide" type="submit">进入 Workspace</button>
           <p id="login-error" class="form-error" role="alert"></p>
+          <div class="dialog-head-actions">
+            <button id="show-account-signup" class="button ghost small" type="button">凭账号邀请码开户</button>
+            <button id="show-account-bootstrap" class="button ghost small hidden" type="button">初始化工作台</button>
+          </div>
           <p class="demo-hint">演示账号 <code>demo</code> / <code>demo1234</code> 或 <code>other</code> / <code>demo1234</code></p>
         </form>
       </div>
@@ -106,6 +110,7 @@
               <span id="composer-hint" class="composer-hint">选择 Project Agent · SSE 流式协作</span>
               <div>
                 <button id="cancel-button" class="button danger hidden" type="button">取消运行</button>
+                <button id="mention-agent-button" class="button ghost" type="button" disabled>点名所选 Agent</button>
                 <button id="start-run-button" class="button ghost" type="submit" disabled>仅启动 Run</button>
                 <button id="send-button" class="button primary" type="submit" disabled>发送 <span>↗</span></button>
               </div>
@@ -137,6 +142,22 @@
     </form>
   </dialog>
 
+  <dialog id="account-setup-dialog" class="dialog" aria-labelledby="account-setup-title">
+    <form id="account-setup-form" class="dialog-content">
+      <div class="dialog-head">
+        <h2 id="account-setup-title">凭邀请码开户</h2>
+        <button class="icon-button" type="button" data-close-dialog="account-setup-dialog" aria-label="关闭">×</button>
+      </div>
+      <label><span id="account-setup-code-label">账号邀请码</span><input name="code" type="password" autocomplete="off" minlength="64" maxlength="64" required></label>
+      <label>用户名<input name="username" autocomplete="username" minlength="3" maxlength="80" required></label>
+      <label>显示名称<input name="display_name" autocomplete="nickname" maxlength="120"></label>
+      <label>密码<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label>
+      <label id="account-setup-project">首个 Project 名称<input name="project_name" maxlength="120"></label>
+      <button class="button primary" type="submit">创建账号并进入</button>
+      <p id="account-setup-error" class="form-error" role="alert"></p>
+    </form>
+  </dialog>
+
   <dialog id="project-settings-dialog" class="dialog wide-dialog">
     <div class="dialog-content">
       <div class="dialog-head">
@@ -152,6 +173,19 @@
           <button class="button primary" type="submit">添加</button>
         </form>
         <div id="member-list" class="settings-list"></div>
+        <details id="project-account-invitations" class="hidden">
+          <summary>账号邀请码</summary>
+          <form id="project-account-invite-form" class="inline-form">
+            <label>受邀用户名<input name="username" minlength="3" maxlength="80" required></label>
+            <label>项目角色<select name="role"><option value="editor">编辑者</option><option value="viewer">浏览者</option></select></label>
+            <button class="button primary" type="submit">生成邀请码</button>
+          </form>
+          <label id="project-account-invite-code" class="hidden">本次邀请码（72 小时有效）
+            <input readonly autocomplete="off">
+          </label>
+          <p id="project-account-invite-error" class="form-error" role="alert"></p>
+          <div id="project-account-invite-list" class="settings-list"></div>
+        </details>
       </section>
 
       <section class="settings-section">

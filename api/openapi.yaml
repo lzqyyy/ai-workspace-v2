@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.15.0
+  version: 1.16.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
-    All API requests are same-origin and authenticated by an HttpOnly session cookie.
+    API requests are same-origin. Protected routes authenticate via an HttpOnly session cookie.
     Mutating requests must include `X-Request-ID`; EventSource passes `request_id` as a query parameter.
     Project-first routes are frozen and implemented by the C++ core; the native browser client also uses these routes.
     Non-members receive 403. Project archive is a soft close: the explicit archive operation is owner-only, and archived Projects remain readable while all writes return 409. No unarchive operation is defined.
@@ -53,6 +53,67 @@ paths:
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/auth/bootstrap:
+    get:
+      tags: [Auth]
+      operationId: getWebAccountBootstrapStatus
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Whether deploy-enabled first-time setup is available
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available]
+                properties:
+                  available: { type: boolean }
+    post:
+      tags: [Auth]
+      operationId: bootstrapWebAccount
+      summary: Set up a fresh instance using the deployment key
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AccountSignupFields'
+                - type: object
+                  required: [project_name]
+                  properties:
+                    project_name: { type: string, minLength: 1, maxLength: 120 }
+              unevaluatedProperties: false
+      responses:
+        '201': { $ref: '#/components/responses/WebAccountCreated' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/auth/account-invitations/redeem:
+    post:
+      tags: [Auth]
+      operationId: redeemAccountInvitation
+      summary: Create the named account and join the inviting Project
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/AccountSignupFields'
+              unevaluatedProperties: false
+      responses:
+        '201': { $ref: '#/components/responses/WebAccountCreated' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /api/v1/auth/logout:
     post:
       tags: [Auth]
@@ -218,6 +279,77 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/projects/{project_id}/account-invitations:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Projects]
+      operationId: listProjectAccountInvitations
+      summary: Project Owner lists unexpired pending account invitations
+      responses:
+        '200':
+          description: Pending invitations, newest expiry first, up to 100
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ProjectAccountInvitation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Projects]
+      operationId: issueProjectAccountInvitation
+      summary: Project Owner issues or rotates a 72-hour username-bound account invitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username, role]
+              properties:
+                username: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$' }
+                role: { type: string, enum: [editor, viewer] }
+      responses:
+        '201':
+          description: Created invitation, with the code shown only in this response
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ProjectAccountInvitation'
+                  - type: object
+                    required: [code]
+                    properties:
+                      code: { type: string, pattern: '^[a-f0-9]{64}$' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/account-invitations/{invitation_id}:
+    delete:
+      tags: [Projects]
+      operationId: revokeProjectAccountInvitation
+      summary: Project Owner revokes a pending invitation
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/RequestId'
+        - name: invitation_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Account invitation revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/projects/{project_id}/members:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -701,13 +833,52 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/conversations/{conversation_id}/chat:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      tags: [Conversations]
+      operationId: postRoomChat
+      summary: Post a human message with optional ordered Agent mentions
+      description: A message without mentions creates no Run. Mentioned Agents run in order, with at most one active Run in the room.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, minLength: 8, maxLength: 100 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content, client_request_id]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 32000 }
+                client_request_id: { type: string, minLength: 8, maxLength: 100 }
+                mentioned_agent_ids:
+                  type: array
+                  maxItems: 8
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
+      responses:
+        '202':
+          description: Message saved and requested Agent turns recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoomChatResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/conversations/{conversation_id}/events:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
     get:
       tags: [Conversations]
       operationId: streamConversationEvents
-      summary: Subscribe to new Run availability with conversation cursor replay
+      summary: Subscribe to chat, room changes and Run availability with conversation cursor replay
       description: Any Project member may stream. Viewer access is read-only; non-members receive 403. Omit cursor to start at the current tail; send Last-Event-ID or after to replay.
       parameters:
         - name: request_id
@@ -1241,6 +1412,22 @@ components:
         id: { type: string, format: uuid }
         username: { type: string }
         display_name: { type: string }
+    AccountSignupFields:
+      type: object
+      required: [code, username, password]
+      properties:
+        code: { type: string, pattern: '^[a-f0-9]{64}$' }
+        username: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{2,79}$' }
+        display_name: { type: string, minLength: 1, maxLength: 120 }
+        password: { type: string, minLength: 8, maxLength: 200 }
+    ProjectAccountInvitation:
+      type: object
+      required: [id, username, role, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { type: string, enum: [editor, viewer] }
+        expires_at: { type: string, format: date-time }
     LoginResponse:
       type: object
       required: [user]
@@ -1276,7 +1463,7 @@ components:
         model_provider_id: { type: string, format: uuid }
     Conversation:
       type: object
-      description: Project membership is required. Invited rooms also require ownership or an accepted room invitation.
+      description: Project membership is required. Invited rooms also require ownership, an accepted room invitation or an explicit room.read grant.
       required: [id, project_id, owner_id, agent_id, title, status, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
@@ -1288,6 +1475,7 @@ components:
           description: Historical default Agent. New message sends use target_agent_id.
         agent_name: { type: string }
         visibility: { type: string, enum: [project, invited] }
+        room_role: { $ref: '#/components/schemas/EffectiveRoomRole' }
         title: { type: string }
         status: { type: string, enum: [active, archived] }
         created_at: { type: string, format: date-time }
@@ -1298,6 +1486,15 @@ components:
       properties:
         version: { type: integer, minimum: 0 }
         content: { type: string, maxLength: 32000 }
+    EffectiveRoomRole:
+      type: string
+      enum: [owner, manager, editor, viewer]
+    ExplicitRoomRole:
+      type: string
+      enum: [inherit, manager, editor, viewer]
+    RoomResourceScope:
+      type: string
+      enum: [room.read, doc.write, doc.review]
     RoomReminders:
       type: object
       additionalProperties: false
@@ -1344,6 +1541,27 @@ components:
               accepted: { type: boolean }
               code_expires_at: { type: string, format: date-time }
         can_manage: { type: boolean }
+        room_role: { $ref: '#/components/schemas/EffectiveRoomRole' }
+        can_write_document: { type: boolean }
+        can_review: { type: boolean }
+        member_permissions:
+          type: array
+          description: Member permissions visible to room managers.
+          items:
+            type: object
+            required: [user_id, project_role, room_role, effective_role, can_set_role, resource_grants]
+            properties:
+              user_id: { type: string, format: uuid }
+              project_role: { $ref: '#/components/schemas/ProjectRole' }
+              room_role: { $ref: '#/components/schemas/ExplicitRoomRole' }
+              effective_role:
+                anyOf:
+                  - { $ref: '#/components/schemas/EffectiveRoomRole' }
+                  - { type: 'null' }
+              can_set_role: { type: boolean }
+              resource_grants:
+                type: array
+                items: { $ref: '#/components/schemas/RoomResourceScope' }
         plugin_grants: { type: array, items: { type: string } }
         document_stats_grantees:
           type: array
@@ -1392,9 +1610,11 @@ components:
         issue_invitation_code creates or rotates a 72-hour code for a current Project member and replaces any pending inbox invitation.
         save_document and propose take base_version and content. restore_document takes base_version and version.
         accept_proposal and reject_proposal take proposal_id. grant_plugin and revoke_plugin take plugin_id.
-        A room manager cannot accept a human proposal they authored.
+        Writable room members and explicit document reviewers can review. Authors cannot accept their own human proposal.
+        Room managers set member roles with set_room_role and manage explicit grants with grant_resource or revoke_resource.
         Member-callable plugin grants require user_id. review-reminder grants authorize the room's background task.
         invoke_plugin takes plugin_id. The installed handler, enabled state, member grant and room access are checked.
+        Deployment Python plugins return plugin_output after running on a bounded room snapshot.
         invoke_doc_stats and invoke_room_digest invoke the respective built-in plugin using the same member checks.
         set_review_quiet_window takes quiet_seconds. authorize_review_agent takes enabled and requires the default Agent's owner.
         grant_agent_tool takes agent_id, scope and optional ttl_seconds. Omitting ttl_seconds grants until revoked.
@@ -1404,8 +1624,10 @@ components:
       properties:
         action:
           type: string
-          enum: [invite, issue_invitation_code, revoke_invitation, accept_invitation, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
+          enum: [invite, issue_invitation_code, revoke_invitation, accept_invitation, set_room_role, grant_resource, revoke_resource, save_document, propose, restore_document, accept_proposal, reject_proposal, grant_plugin, revoke_plugin, invoke_plugin, invoke_doc_stats, invoke_room_digest, set_review_quiet_window, authorize_review_agent, grant_agent_tool, revoke_agent_tool]
         user_id: { type: string, format: uuid }
+        room_role: { $ref: '#/components/schemas/ExplicitRoomRole' }
+        resource_scope: { $ref: '#/components/schemas/RoomResourceScope' }
         agent_id: { type: string, format: uuid }
         scope: { $ref: '#/components/schemas/RoomAgentToolScope' }
         ttl_seconds: { type: integer, minimum: 1, maximum: 31536000 }
@@ -1457,6 +1679,9 @@ components:
             headings: { type: array, maxItems: 20, items: { type: string } }
             todo_count: { type: integer, minimum: 0 }
             open_markers: { type: array, maxItems: 20, items: { type: string } }
+        plugin_output:
+          type: object
+          additionalProperties: true
     RoomPluginAction:
       type: object
       additionalProperties: false
@@ -1477,7 +1702,8 @@ components:
               name: { type: string }
               version: { type: string }
               permission: { type: string, enum: [room.read, room.write] }
-              handler: { type: string, enum: [doc-stats, room-digest, review-reminder] }
+              handler: { type: string, enum: [doc-stats, room-digest, review-reminder, python] }
+              input: { type: string, enum: [document, recent_messages], description: Approved input for a Python plugin. }
               agent_tool: { type: boolean }
               installed: { type: boolean }
               enabled: { type: boolean }
@@ -1538,7 +1764,7 @@ components:
         request_id: { type: string }
         conversation_id: { type: string, format: uuid }
         seq: { type: integer, format: int64, minimum: 1 }
-        type: { type: string, enum: [run.available, room.workspace.changed] }
+        type: { type: string, enum: [run.available, room.workspace.changed, chat.message.created] }
         occurred_at: { type: string, format: date-time }
         payload: { type: object }
       if:
@@ -1550,6 +1776,22 @@ components:
       else:
         properties:
           payload: { type: object, maxProperties: 0 }
+    RoomChatResponse:
+      type: object
+      required: [message, targets, duplicate]
+      properties:
+        message: { $ref: '#/components/schemas/Message' }
+        duplicate: { type: boolean }
+        targets:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [agent_id, run_id, status]
+            properties:
+              agent_id: { type: string, format: uuid }
+              run_id: { type: [string, 'null'], format: uuid }
+              status: { type: string, enum: [pending, skipped, queued, running, succeeded, failed, cancelled] }
     StandaloneRunResponse:
       type: object
       additionalProperties: false
@@ -1610,6 +1852,25 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Request rate limit exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    WebAccountCreated:
+      description: Account created, signed in and joined to the authorized Project
+      headers:
+        Set-Cookie:
+          schema: { type: string }
+          description: HttpOnly SameSite=Lax session cookie
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [user, project_id]
+            properties:
+              user: { $ref: '#/components/schemas/User' }
+              project_id: { type: string, format: uuid }
     InternalError:
       description: Internal failure
       content:

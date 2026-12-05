@@ -12,6 +12,7 @@
 | WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | REVIEW | [验收交接](handoffs/room-invitation-codes.md) |
 | WORKSPACE-PLUGIN-AGENT-TOOLS 房间插件作为 Agent 工具 | COORD | REVIEW | [交接](handoffs/room-plugin-agent-tools.md) |
 | WORKSPACE-ROOM-COLLABORATION 房间实时协作、审计界面与反代限流 | COORD | REVIEW | [交接](handoffs/room-collaboration-followup.md) |
+| WORKSPACE-MVP-EXTENSION 聊天点名、房间权限、试点开户和部署插件 | COORD | REVIEW | [交接](handoffs/mvp-workspace-extension.md) |
 | WORKSPACE-AUDIT-CI 房间审计诊断与 GitHub CI | COORD | REVIEW | [验收交接](handoffs/room-audit-ci.md) |
 | WORKSPACE-PLUGIN-MEMBER-GRANTS 房间插件清单及成员授权 | COORD | REVIEW | [验收交接](handoffs/room-plugin-member-grants.md) |
 | WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | REVIEW | [验收交接](handoffs/room-agent-tools.md) |

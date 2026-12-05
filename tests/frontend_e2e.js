@@ -156,6 +156,8 @@ class CDP {
     await evaluate(`(() => {
       const input = document.getElementById('message-input');
       input.value = '${prompt}';
+      input.setSelectionRange(input.value.length, input.value.length);
+      document.getElementById('mention-agent-button').click();
       document.getElementById('message-form').requestSubmit();
       return true;
     })()`);

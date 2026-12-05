@@ -81,6 +81,30 @@ private:
         throw ServiceError(403, "FORBIDDEN", "request origin is not allowed");
     }
     template <typename F>
+    void run_session(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>& cb,
+                     const std::string& quota, int status, F&& operation) {
+        const auto rid = request_id_from(req->getHeader("x-request-id"));
+        try {
+            enforce_origin(req);
+            const auto client_ip = login_client_ip(req->peerAddr().toIp(), req->getHeader("x-forwarded-for"), trusted_login_proxies_);
+            service_.checkRequestRate(quota + ":" + client_ip, 8);
+            if (status == 201 && lower(trim(split(req->getHeader("content-type"), ';').front())) != "application/json")
+                throw ServiceError(400, "VALIDATION_FAILED", "application/json content type is required");
+            Json result = operation(parse_body(req), required_request_id(req));
+            Cookie cookie("workspace_session", result.at("token").get<std::string>());
+            result.erase("token");
+            auto response = json_response(result, status, rid);
+            cookie.setPath("/");
+            cookie.setHttpOnly(true);
+            cookie.setSecure(config_.cookie_secure);
+            cookie.setSameSite(Cookie::SameSite::kLax);
+            cookie.setMaxAge(config_.session_ttl_seconds);
+            response->addCookie(std::move(cookie));
+            cb(response);
+        } catch (const ServiceError& e) { cb(error_response(e, rid)); }
+        catch (...) { cb(internal_error(rid)); }
+    }
+    template <typename F>
     void run_json(const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>& cb, bool authenticated, F&& operation, int status = 200) {
         const std::string rid = request_id_from(req->getHeader("x-request-id"));
         try {
@@ -143,27 +167,28 @@ void Api::registerRoutes()
     }, {Get});
 
     app.registerHandler("/api/v1/auth/login", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
-        const std::string rid = request_id_from(req->getHeader("x-request-id"));
-        try {
-            enforce_origin(req);
-            const auto client_ip = login_client_ip(req->peerAddr().toIp(), req->getHeader("x-forwarded-for"), trusted_login_proxies_);
-            service_.checkRequestRate("login:" + client_ip, 8);
-            auto body = parse_body(req);
+        run_session(req, cb, "login", 200, [this](const Json& body, const std::string& rid) {
             require_allowed_fields(body, {"username", "password"});
-            auto result = service_.login(json_string(body, "username"), json_string(body, "password"), required_request_id(req));
-            const std::string token = result.value("token", "");
-            result.erase("token");
-            auto response = json_response(result, 200, rid);
-            Cookie cookie("workspace_session", token);
-            cookie.setPath("/");
-            cookie.setHttpOnly(true);
-            cookie.setSecure(config_.cookie_secure);
-            cookie.setSameSite(Cookie::SameSite::kLax);
-            cookie.setMaxAge(config_.session_ttl_seconds);
-            response->addCookie(std::move(cookie));
-            cb(response);
-        } catch (const ServiceError& e) { cb(error_response(e, rid)); }
-        catch (...) { cb(internal_error(rid)); }
+            return service_.login(json_string(body, "username"), json_string(body, "password"), rid);
+        });
+    }, {Post});
+
+    app.registerHandler("/api/v1/auth/bootstrap", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+        if (req->method() == Get) {
+            run_json(req, cb, false, [this](const AuthSession&, const std::string&) {
+                return service_.accountBootstrapStatus();
+            });
+            return;
+        }
+        run_session(req, cb, "account.setup", 201, [this](const Json& body, const std::string& rid) {
+            return service_.bootstrapAccount(body, rid);
+        });
+    }, {Get, Post});
+
+    app.registerHandler("/api/v1/auth/account-invitations/redeem", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
+        run_session(req, cb, "account.setup", 201, [this](const Json& body, const std::string& rid) {
+            return service_.acceptAccountInvitation(body, rid);
+        });
     }, {Post});
 
     app.registerHandler("/api/v1/auth/logout", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -283,6 +308,31 @@ void Api::registerRoutes()
             });
         }
     }, {Patch, Delete});
+
+    app.registerHandler("/api/v1/projects/{1}/account-invitations", [this](const HttpRequestPtr& req,
+                                                                           std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                           const std::string& projectId) {
+        if (req->method() == Get) {
+            run_json(req, cb, true, [this, projectId](const AuthSession& s, const std::string& rid) {
+                return service_.listAccountInvitations(s.user_id, projectId, rid);
+            });
+            return;
+        }
+        run_json(req, cb, true, [this, req, projectId](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.issueAccountInvitation(s.user_id, projectId, parse_body(req), rid);
+        }, 201);
+    }, {Get, Post});
+
+    app.registerHandler("/api/v1/projects/{1}/account-invitations/{2}", [this](const HttpRequestPtr& req,
+                                                                               std::function<void(const HttpResponsePtr&)>&& cb,
+                                                                               const std::string& projectId,
+                                                                               const std::string& inviteId) {
+        run_empty(req, cb, true, [this, req, projectId, inviteId](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            service_.revokeAccountInvitation(s.user_id, projectId, inviteId, rid);
+        });
+    }, {Delete});
 
     app.registerHandler("/api/v1/projects/{1}/agents", [this](const HttpRequestPtr& req,
                                                               std::function<void(const HttpResponsePtr&)>&& cb,
@@ -409,6 +459,17 @@ void Api::registerRoutes()
                 return service_.updateRoomWorkspace(s.user_id, id, parse_body(req), rid);
             });
         }, {Get, Post});
+
+    app.registerHandler("/api/v1/conversations/{1}/chat", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& id) {
+        run_json(req, cb, true, [this, req, id](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            auto body = parse_body(req);
+            const auto key = idempotency_key(req);
+            if (!key.empty() && key != json_string(body, "client_request_id"))
+                throw ServiceError(400, "VALIDATION_FAILED", "Idempotency-Key must match client_request_id");
+            return service_.postRoomChat(s.user_id, id, body, rid);
+        }, 202);
+    }, {Post});
 
     app.registerHandler("/api/v1/conversations/{1}/messages", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& conversationId) {
         const std::string conversation_id = conversationId;

@@ -75,14 +75,14 @@ EXPECTED_EVENTS = {
     "run.failed",
     "run.cancelled",
 }
-EXPECTED_CONVERSATION_EVENTS = {"run.available", "room.workspace.changed"}
+EXPECTED_CONVERSATION_EVENTS = {"run.available", "room.workspace.changed", "chat.message.created"}
 
 
 def main() -> int:
     source = OPENAPI.read_text(encoding="utf-8")
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.15.0"
+    assert api["info"]["version"] == "1.16.0"
     for ref in set(re.findall(r"#/components/[\w/]+", source)):
         target = api
         for key in ref[2:].split("/"):

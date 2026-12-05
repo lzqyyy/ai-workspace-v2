@@ -35,6 +35,7 @@ services:
       MIGRATIONS_DIR: /app/migrations
       APP_ORIGIN: "${APP_ORIGIN:-http://localhost:8080,http://127.0.0.1:8080}"
       TRUSTED_LOGIN_PROXIES: "${TRUSTED_LOGIN_PROXIES:-}"
+      ACCOUNT_BOOTSTRAP_KEY: "${ACCOUNT_BOOTSTRAP_KEY:-}"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
       - "8080:8080"

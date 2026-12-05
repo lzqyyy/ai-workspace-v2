@@ -1,6 +1,6 @@
 # 基础对话平台任务看板
 
-更新时间：2026-11-26
+更新时间：2026-12-06
 当前版本：V0.2.0（RELEASE）
 发布状态：已合并 `main` 并推送 `origin`；`v0.2.0` tag 与 GitHub Release 已发布：https://github.com/lzqyyy/ai-workspace-v2/releases/tag/v0.2.0
 
@@ -62,6 +62,7 @@
 | MVP-CLOSEOUT-20261126 Query Integrity | CORE/WEB/QA | DONE | DB1+PG1+Q1+R1：010 唯一索引、消息分页、RunEvent 上限、查询完整性；Docker 全量/浏览器/health/lease PASS；MVP-45 不纳入本次 P0；见 `docs/handoffs/MVP-CLOSEOUT-20261126-query-integrity.md` |
 | M2-H05-20261130 缺口草稿、确认及版本 | CORE/WEB | DONE | P1+T1：owner-only 写入与确认；当前草稿、不可变确认版本、审计和缺口卡 UI；T2 草稿修订历史后置 |
 | HOTFIX-20261201 会话轮询重复动画 | WEB/QA | DONE | 轮询仅在消息变化时重绘；空增量与未变化快照不再重播入场动画；前端状态/语法检查 PASS |
+| HOTFIX-20261205 房间插件 Unix Socket 卷初始化 | CORE/QA | REVIEW | 新增短命卷初始化服务修复 `nocopy` 卷 `root:root 0755`；真实 Compose overlay 回归脚本接入 `test.ps1 -Docker`。隔离卷属主/socket 创建 PASS；完整 overlay 本地因镜像源网络超时待 CI 验证；见 `docs/handoffs/HOTFIX-20261205-room-plugin-ipc.md` |
 
 ## Gate 结果
 

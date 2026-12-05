@@ -209,7 +209,7 @@ def main() -> int:
     assert {"postgres", "core", "worker"} <= set(services)
     assert not services["postgres"].get("ports"), "PostgreSQL must not publish a host port"
     assert not services["worker"].get("ports"), "Worker must not publish a host port"
-    assert services["core"].get("ports") == ["8080:8080"], "Only Core 8080 may be published"
+    assert services["core"].get("ports") == ["${HTTP_HOST_PORT:-8080}:8080"], "Only Core 8080 may be published"
 
     migrations = sorted(MIGRATIONS_DIR.glob("*.sql"))
     assert migrations, "database migrations are missing"

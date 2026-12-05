@@ -38,7 +38,7 @@ services:
       ACCOUNT_BOOTSTRAP_KEY: "${ACCOUNT_BOOTSTRAP_KEY:-}"
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
-      - "8080:8080"
+      - "${HTTP_HOST_PORT:-8080}:8080"
     expose: ["50051"]
     networks: [internal]
     depends_on:

@@ -35,6 +35,8 @@ if ($Docker) {
         if ($LASTEXITCODE -ne 0) { throw 'Migration replay check failed' }
         & (Join-Path $PSScriptRoot 'test-query-integrity.ps1') -Docker
         if ($LASTEXITCODE -ne 0) { throw 'Query integrity check failed' }
+        & (Join-Path $PSScriptRoot 'test-room-plugin-deployment.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Room plugin deployment check failed' }
         Write-Host 'All Docker-first checks passed.'
     }
     finally { Pop-Location }

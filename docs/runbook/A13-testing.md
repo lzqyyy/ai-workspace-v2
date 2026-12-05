@@ -7,6 +7,7 @@
 | 契约 | `./scripts/test-contracts.ps1` | OpenAPI、6 RPC、SSE、错误码、Protobuf |
 | 连接池 | `./scripts/test-pool.ps1 -Docker` | 256 请求/32 并发、连接上限、idle/active 归还、PostgreSQL 重启恢复、connect_timeout |
 | Docker 全量 | `./scripts/setup-dev.ps1 -Up` + `./scripts/test.ps1 -Docker` | 契约、Go test/vet、前端检查、连接池、单用户 E2E、2H+2A E2E、Project fixture、迁移重放；不依赖宿主机 Python/protoc/Go |
+| 房间插件 overlay | `./scripts/test-room-plugin-deployment.ps1` | 实际启动基础 Compose + `docker-compose.room-plugins.yml`；校验卷初始化、runner socket、Python 插件发现、成员授权与一次 gRPC 插件调用 |
 | C++ 构建 | `./scripts/build.ps1` | Drogon、libpq、OpenSSL、gRPC 链接 |
 | Worker 单元 | `go test ./worker/...` | Mock 流式、提示词、取消 |
 | 前端状态 | `node tests/frontend_state_test.js` | 角色控件、Project 路由、target Agent、Retry 防重、刷新恢复、Conversation `run.available`、共享 Run 发现、SSE 游标/去重 |
@@ -59,6 +60,7 @@
 
 - `./scripts/test-lease.ps1`：停止 Worker，使用 gRPC 测试程序领取 queued Job，先以错误 lease 调 `UpdateJobStatus` 并断言 `JOB_LEASE_INVALID`，再用正确 lease 取消清理；随后领取另一 Job、通过 REST 请求取消并等待 lease 过期，断言终态为 `cancelled`、无 `MODEL_TIMEOUT` 且无 assistant 消息；最后恢复 Worker。
 - `./scripts/test-health.ps1`：在 Compose 环境中停/启 PostgreSQL，验证 `/api/v1/health` 的状态码和响应体。
+- `./scripts/test-room-plugin-deployment.ps1`：使用独立 Compose project 和随机宿主机端口启动基础 Compose 与房间插件 overlay，确认初始化服务修正 `nocopy` 卷属主、runner 可创建 Unix Socket，并运行 `tests/deployment_room_plugin.py` 完成真实插件调用；已接入 `test.ps1 -Docker`。
 - `tests/event_seq_guard.py`：停止 Worker 后领取 queued Job，验证 `event_seq` 跳号/乱序返回 `CONFLICT`，同一事件重复投递仍返回 `duplicate=true`，最后取消 Run。
 
 ## 5. 手动验收

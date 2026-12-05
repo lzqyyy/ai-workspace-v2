@@ -1,0 +1,124 @@
+# Handoff: HOTFIX-20261205 房间插件 Unix Socket 卷初始化
+
+- 状态：REVIEW
+- 主责 Agent：CORE/QA
+- 分支 / 提交：agent/core/m2-h05-gap-version / 自动同步脚本生成的本次提交
+- 开始时间：2026-12-05
+- 完成时间：2026-12-06
+
+## 目标
+
+修复 room plugin runner 的 Unix Socket 命名卷不可写问题，并用真实 Compose overlay 回归覆盖 Core 插件发现与调用。
+
+## 根因
+
+`room_plugin_ipc` 卷使用 `nocopy: true`，命名卷首次挂载时不会复制 runner 镜像中预先创建的 `10001:10001 0700` 目录。新卷中的 `/run/room-plugin-ipc` 因而是 `root:root 0755`，UID 10001 的 runner 无法创建 `runner.sock`。
+
+隔离复现结果：
+
+```text
+drwxr-xr-x 2 root root 4096 /run/room-plugin-ipc
+touch: cannot touch '/run/room-plugin-ipc/runner.sock': Permission denied
+```
+
+## 修复方式
+
+- 新增一次性 `room-plugin-ipc-init` 服务，复用 runner 镜像，在 Core 和 runner 启动前执行：
+  `chown -R 10001:10001 /run/room-plugin-ipc && chmod 0700 /run/room-plugin-ipc`。
+- 初始化服务仅在启动阶段以 root 运行，根文件系统只读、无网络、`cap_drop: [ALL]`，只增加完成属主修复所需的 `CHOWN`、`FOWNER`，并启用 `no-new-privileges`。
+- Core 与 runner 均通过 `service_completed_successfully` 等待初始化完成。runner 本身仍为 UID 10001、只读根文件系统、无网络、零 capability。
+- 保留 `nocopy: true`，避免镜像目录内容与陈旧 Socket 被隐式复制；卷属主改由显式初始化保证。
+- 基础 Compose 的宿主机端口改为 `${HTTP_HOST_PORT:-8080}:8080`，默认行为不变，仅用于 overlay 回归时分配随机宿主机端口并隔离并行 Compose project。
+- 新增 `scripts/test-room-plugin-deployment.ps1` 并接入 `scripts/test.ps1 -Docker`。脚本实际启动基础 Compose + 房间插件 overlay，校验初始化服务、Core health、runner 稳定性和 Socket，然后复用 `tests/deployment_room_plugin.py` 完成插件发现、成员授权和一次 gRPC 插件调用。
+
+## 修改文件
+
+- `deploy/docker-compose.room-plugins.yml`
+- `deploy/docker-compose.yml`
+- `scripts/test-room-plugin-deployment.ps1`
+- `scripts/test.ps1`
+- `tests/validate_contracts.py`
+- `docs/TASK_BOARD.md`
+- `docs/runbook/A13-testing.md`
+- `docs/handoffs/HOTFIX-20261205-room-plugin-ipc.md`
+
+## 契约变更
+
+- 无。REST、Proto、SSE、错误码和数据库迁移均未变化；Core 默认仍发布宿主机 `8080`。
+
+## 验证命令与结果
+
+1. 修复前隔离卷权限复现：
+
+```powershell
+docker run --rm --network none --read-only --cap-drop ALL `
+  --security-opt no-new-privileges:true --user 10001:10001 `
+  --mount "type=volume,src=room-plugin-ipc-prefix-repro,dst=/run/room-plugin-ipc,volume-nocopy=true" `
+  --entrypoint sh ai-workspace-v2-room-plugin-runner:pre-fix `
+  -c 'touch /run/room-plugin-ipc/runner.sock'
+```
+
+结果：失败，`Permission denied`，与已知事实一致。
+
+2. 修复后相同权限边界下先执行初始化，再以 UID 10001 创建 Socket：
+
+```powershell
+docker run --rm --network none --read-only --cap-drop ALL `
+  --cap-add CHOWN --cap-add FOWNER --security-opt no-new-privileges:true --user 0:0 `
+  --mount "type=volume,src=room-plugin-ipc-fix-repro,dst=/run/room-plugin-ipc,volume-nocopy=true" `
+  --entrypoint sh ai-workspace-v2-room-plugin-runner:pre-fix `
+  -c 'chown -R 10001:10001 /run/room-plugin-ipc && chmod 0700 /run/room-plugin-ipc'
+```
+
+随后以 UID 10001 创建 Socket，结果：`volume init socket creation: PASS`。目录为 `10001:10001 0700`。
+
+3. Compose 合并与端口隔离：
+
+```powershell
+$env:HTTP_HOST_PORT='0'
+docker compose -p ai-workspace-v2-room-plugin-test --env-file .env `
+  -f deploy/docker-compose.yml -f deploy/docker-compose.room-plugins.yml config
+```
+
+结果：PASS。初始化服务、完成依赖、`CHOWN/FOWNER`、只读 Socket 挂载和随机宿主机端口均出现在解析结果中。
+
+4. 脚本与契约静态检查：
+
+```powershell
+[System.Management.Automation.Language.Parser]::ParseFile(...)
+python tests/validate_contracts.py
+```
+
+结果：PowerShell 解析 PASS；契约校验 PASS。
+
+5. 完整真实 overlay：
+
+```powershell
+$env:ROOM_PLUGIN_TEST_HTTPS_PROXY='http://host.docker.internal:7893'
+./scripts/test-room-plugin-deployment.ps1
+```
+
+结果：本地未完成。两次有限重试均被外部镜像源网络阻塞：第一次拉取 Core 基础镜像认证超时，第二次 Ubuntu `noble/universe` 索引连接失败。未进入 Core 启动和 `tests/deployment_room_plugin.py` 调用阶段。该脚本已接入 `./scripts/test.ps1 -Docker`，由 CI 网络实际执行完整 overlay、Socket、插件发现和调用验证。
+
+## 验收映射
+
+- 命名卷属主/初始化语义：通过（隔离回归）。
+- runner 可创建 Unix Socket：通过（隔离回归）。
+- runner 只读根文件系统、无网络、零 capability：通过（Compose 配置与隔离运行参数保持）。
+- Core 发现 Python 插件并完成插件调用：未在本地执行；自动化脚本已接入 CI。
+- 可重复真实 Compose overlay 回归：脚本已实现并接入 `test.ps1 -Docker`，待 CI 实跑确认。
+
+## 已知问题与风险
+
+- 完整 overlay 本地因 Docker Hub/Ubuntu 镜像源网络失败未执行，不能将插件发现与调用标记为本地通过。
+- 单次 root 初始化容器是明确的特权窗口，但仅持有 `CHOWN/FOWNER`、无网络、根文件系统只读且执行后退出；runner 权限没有放宽。
+- CI 首次构建仍依赖 Docker Hub 与 Ubuntu 软件源可用。
+
+## 需要其他 Agent 处理的事项
+
+- CI 运行新增 overlay 回归后，将本任务从 `REVIEW` 更新为 `DONE`。
+- 若 CI 暴露 runner/Core 启动顺序或插件调用问题，保持当前卷初始化边界并修正回归实现。
+
+## 下一任务建议
+
+- 将房间插件 overlay 回归设为发布门禁，并在 CI 证据中保存 `room plugin compose overlay: PASS` 日志。

@@ -24,7 +24,26 @@ function Get-ComposeContainer([string]$Service) {
 }
 
 function Show-FailureLogs {
-    & docker @script:composeArgs 'logs', '--no-color', '--tail', '120', 'room-plugin-ipc-init', 'room-plugin-runner', 'core'
+    & docker @script:composeArgs 'logs', '--no-color', '--timestamps', '--tail', '200', 'room-plugin-ipc-init', 'room-plugin-runner', 'core'
+}
+
+function Show-FailureDiagnostics {
+    Write-Host '--- docker version ---'
+    & docker version
+    Write-Host '--- compose services ---'
+    & docker @script:composeArgs 'ps', '-a'
+    Write-Host '--- service logs ---'
+    Show-FailureLogs
+
+    foreach ($service in @('room-plugin-ipc-init', 'room-plugin-runner', 'core')) {
+        $id = (& docker @script:composeArgs 'ps', '-aq', $service | Out-String).Trim()
+        Write-Host "--- $service inspect ---"
+        if (!$id) {
+            Write-Host 'container not found'
+            continue
+        }
+        & docker inspect --format 'state={{json .State}} user={{json .Config.User}} read_only={{.HostConfig.ReadonlyRootfs}} cap_add={{json .HostConfig.CapAdd}} cap_drop={{json .HostConfig.CapDrop}} security_opt={{json .HostConfig.SecurityOpt}} network={{json .HostConfig.NetworkMode}} mounts={{json .Mounts}}' $id
+    }
 }
 
 if (!(Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker CLI not found.' }
@@ -45,7 +64,13 @@ try {
     $env:HTTP_HOST_PORT = '0'
     Invoke-Compose @('config', '-q')
     Invoke-Compose @('down', '-v', '--remove-orphans')
-    Invoke-Compose @('up', '-d', '--build', 'core', 'room-plugin-runner')
+    try {
+        Invoke-Compose @('up', '-d', '--build', 'core', 'room-plugin-runner')
+    }
+    catch {
+        Show-FailureDiagnostics
+        throw
+    }
 
     $initId = Get-ComposeContainer 'room-plugin-ipc-init'
     $initState = 'missing'

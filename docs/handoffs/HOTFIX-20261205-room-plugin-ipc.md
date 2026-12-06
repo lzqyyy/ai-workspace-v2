@@ -24,12 +24,12 @@ touch: cannot touch '/run/room-plugin-ipc/runner.sock': Permission denied
 ## 修复方式
 
 - 新增一次性 `room-plugin-ipc-init` 服务，复用 runner 镜像，在 Core 和 runner 启动前执行：
-  `chown -R 10001:10001 /run/room-plugin-ipc && chmod 0700 /run/room-plugin-ipc`。
+  先 `chmod 0700 /run/room-plugin-ipc`，再 `chown 10001:10001 /run/room-plugin-ipc`，最后校验目录为 `10001:10001 700`；不递归修改卷内容。
 - 初始化服务仅在启动阶段以 root 运行，根文件系统只读、无网络、`cap_drop: [ALL]`，只增加完成属主修复所需的 `CHOWN`、`FOWNER`，并启用 `no-new-privileges`。
 - Core 与 runner 均通过 `service_completed_successfully` 等待初始化完成。runner 本身仍为 UID 10001、只读根文件系统、无网络、零 capability。
 - 保留 `nocopy: true`，避免镜像目录内容与陈旧 Socket 被隐式复制；卷属主改由显式初始化保证。
 - 基础 Compose 的宿主机端口改为 `${HTTP_HOST_PORT:-8080}:8080`，默认行为不变，仅用于 overlay 回归时分配随机宿主机端口并隔离并行 Compose project。
-- 新增 `scripts/test-room-plugin-deployment.ps1` 并接入 `scripts/test.ps1 -Docker`。脚本实际启动基础 Compose + 房间插件 overlay，校验初始化服务、Core health、runner 稳定性和 Socket，然后复用 `tests/deployment_room_plugin.py` 完成插件发现、成员授权和一次 gRPC 插件调用。
+- 新增 `scripts/test-room-plugin-deployment.ps1` 并接入 `scripts/test.ps1 -Docker`。脚本实际启动基础 Compose + 房间插件 overlay，校验初始化服务、Core health、runner 稳定性和 Socket，然后复用 `tests/deployment_room_plugin.py` 完成插件发现、成员授权和一次 gRPC 插件调用。`up` 或初始化失败时先输出 Docker 版本、Compose 服务状态、三类容器日志以及 init/runner/Core inspect 信息，再清理现场。
 
 ## 修改文件
 
@@ -98,7 +98,14 @@ $env:ROOM_PLUGIN_TEST_HTTPS_PROXY='http://host.docker.internal:7893'
 ./scripts/test-room-plugin-deployment.ps1
 ```
 
-结果：本地未完成。两次有限重试均被外部镜像源网络阻塞：第一次拉取 Core 基础镜像认证超时，第二次 Ubuntu `noble/universe` 索引连接失败。未进入 Core 启动和 `tests/deployment_room_plugin.py` 调用阶段。该脚本已接入 `./scripts/test.ps1 -Docker`，由 CI 网络实际执行完整 overlay、Socket、插件发现和调用验证。
+结果：本地完整 overlay 未完成。两次有限重试均被外部镜像源网络阻塞：第一次拉取 Core 基础镜像认证超时，第二次 Ubuntu `noble/universe` 索引连接失败。
+
+GitHub Actions run `47541162576` 已成功构建并启动基础栈，但 `room-plugin-ipc-init` 在 Compose 完成依赖处退出 1；旧脚本在 `up` 抛错时直接清理，未留下容器日志。随后完成：
+
+- 回归脚本在 `up`、init、Core 或 runner 失败时先输出 `docker version`、`compose ps -a`、服务日志和完整容器 inspect 状态，再执行 `down -v`。
+- init 命令改为不可递归、先 `chmod` 后 `chown`，避免对卷内容做递归属主修改及“先改属主后修改模式”的顺序风险；最终仍强制校验 `10001:10001 700`。
+- 本地真实 Compose init 容器已通过：日志为 `0:0 755 -> 10001:10001 700`，退出码 0。
+- 上述修复推送后需由新的 GitHub Actions run 重新执行完整 overlay。
 
 ## 验收映射
 
@@ -116,7 +123,7 @@ $env:ROOM_PLUGIN_TEST_HTTPS_PROXY='http://host.docker.internal:7893'
 
 ## 需要其他 Agent 处理的事项
 
-- CI 运行新增 overlay 回归后，将本任务从 `REVIEW` 更新为 `DONE`。
+- 新 GitHub Actions run 的完整 overlay 回归通过后，再将本任务从 `REVIEW` 更新为 `DONE`。
 - 若 CI 暴露 runner/Core 启动顺序或插件调用问题，保持当前卷初始化边界并修正回归实现。
 
 ## 下一任务建议

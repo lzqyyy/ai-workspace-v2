@@ -1,6 +1,6 @@
 # Handoff: HOTFIX-20261205 房间插件 Unix Socket 卷初始化
 
-- 状态：REVIEW
+- 状态：DONE
 - 主责 Agent：CORE/QA
 - 分支 / 提交：agent/core/m2-h05-gap-version / 自动同步脚本生成的本次提交
 - 开始时间：2026-12-05
@@ -107,27 +107,34 @@ GitHub Actions run `47541162576` 已成功构建并启动基础栈，但 `room-p
 - 本地真实 Compose init 容器已通过：日志为 `0:0 755 -> 10001:10001 700`，退出码 0；Docker label 容器查找成功。
 - GitHub Actions run `47632820980` 验证初始化命令修复后，Compose `up` 已不再因 init 退出 1 失败，说明 init 权限命令修复生效。
 - 同一 run 随后暴露出回归脚本的容器查找兼容性问题：GitHub Runner 的 Compose `v2.38.2` 对脚本中的 `docker compose ps` 调用返回非零。现已完全改用 Docker 原生 label 过滤（`com.docker.compose.project`、`com.docker.compose.service`）定位容器，不再依赖 Compose `ps` 参数差异；启动、init、Core、runner 和 Socket 校验统一在失败时输出诊断。
-- 上述脚本修复推送后需由新的 GitHub Actions run 执行完整 overlay。
+- GitHub Actions run `47634217175` 在提交 `1a2f79a` 上全部通过。日志确认 init 容器成功退出、runner/Core 启动，随后输出：
+
+```text
+deployment room plugin: PASS
+room plugin compose overlay: PASS
+All Docker-first checks passed.
+```
+
+- 完整 overlay 已实际覆盖基础 Compose、房间插件 overlay、卷初始化、Unix Socket、Core 插件发现、成员授权和一次 gRPC 插件调用。
 
 ## 验收映射
 
 - 命名卷属主/初始化语义：通过（隔离回归）。
 - runner 可创建 Unix Socket：通过（隔离回归）。
 - runner 只读根文件系统、无网络、零 capability：通过（Compose 配置与隔离运行参数保持）。
-- Core 发现 Python 插件并完成插件调用：未在本地执行；自动化脚本已接入 CI。
-- 可重复真实 Compose overlay 回归：脚本已实现并接入 `test.ps1 -Docker`，待 CI 实跑确认。
+- Core 发现 Python 插件并完成插件调用：通过（GitHub CI 47634217175）。
+- 可重复真实 Compose overlay 回归：通过（`./scripts/test.ps1 -Docker`，GitHub CI 47634217175）。
 
 ## 已知问题与风险
 
-- 完整 overlay 本地因 Docker Hub/Ubuntu 镜像源网络失败未执行，不能将插件发现与调用标记为本地通过。
+- 本地完整 overlay 曾受 Docker Hub/Ubuntu 镜像源网络限制；同一脚本已在 GitHub CI 完整执行并通过。
 - 单次 root 初始化容器是明确的特权窗口，但仅持有 `CHOWN/FOWNER`、无网络、根文件系统只读且执行后退出；runner 权限没有放宽。
-- CI 首次构建仍依赖 Docker Hub 与 Ubuntu 软件源可用。
+- CI 构建仍依赖 Docker Hub 与 Ubuntu 软件源可用；本次 run 已通过。
 
 ## 需要其他 Agent 处理的事项
 
-- 新 GitHub Actions run 的完整 overlay 回归通过后，再将本任务从 `REVIEW` 更新为 `DONE`。
-- 新 CI 若继续暴露 runner/Core 启动顺序或插件调用问题，保持当前卷初始化边界并修正回归实现。
+- 无；交由 COORD 做最终合并审查。
 
 ## 下一任务建议
 
-- 将房间插件 overlay 回归设为发布门禁，并在 CI 证据中保存 `room plugin compose overlay: PASS` 日志。
+- 保持该 overlay 回归为发布门禁；CI 已保留 `room plugin compose overlay: PASS` 日志。

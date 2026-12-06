@@ -55,6 +55,7 @@ if ($Docker) {
         $permissionViewerProject = '00000000-0000-4000-8000-000000000303'
         $permissionAgentlessProject = '00000000-0000-4000-8000-000000000304'
         $permissionArchivedProject = '00000000-0000-4000-8000-000000000305'
+        $permissionArchivedConversation = '00000000-0000-4000-8000-000000000403'
         $fixtureConversation = '00000000-0000-4000-8000-000000000401'
         $fixtureMessage = '00000000-0000-4000-8000-000000000501'
         $fixtureRun = '00000000-0000-4000-8000-000000000601'
@@ -65,9 +66,9 @@ if ($Docker) {
         $fixtureOwnerJob = '00000000-0000-4000-8000-000000000702'
         $cleanupSql = @"
 BEGIN;
-DELETE FROM runs WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation');
-DELETE FROM messages WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation');
-DELETE FROM conversations WHERE id IN ('$fixtureConversation','$fixtureOwnerConversation');
+DELETE FROM runs WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
+DELETE FROM messages WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
+DELETE FROM conversations WHERE id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
 DELETE FROM project_agents WHERE project_id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
 DELETE FROM project_members WHERE project_id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
 DELETE FROM projects WHERE id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
@@ -99,7 +100,8 @@ VALUES ('$fixtureProject','00000000-0000-4000-8000-000000000201','00000000-0000-
 ('$permissionArchivedProject','00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000101');
 INSERT INTO conversations(id,owner_id,agent_id,project_id,title,status)
 VALUES ('$fixtureConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B editor guard conversation','active'),
-('$fixtureOwnerConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B owner guard conversation','active');
+('$fixtureOwnerConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B owner guard conversation','active'),
+('$permissionArchivedConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$permissionArchivedProject','Permission archived conversation','active');
 INSERT INTO messages(id,conversation_id,sender_type,sender_id,role,content,status)
 VALUES ('$fixtureMessage','$fixtureConversation','user','00000000-0000-4000-8000-000000000102','user','editor fixture trigger','completed'),
 ('$fixtureOwnerMessage','$fixtureOwnerConversation','user','00000000-0000-4000-8000-000000000101','user','owner fixture trigger','completed');
@@ -126,6 +128,8 @@ COMMIT;
                 -e PERMISSION_AGENTLESS_PROJECT=$permissionAgentlessProject `
                 -e PERMISSION_ARCHIVED_PROJECT=$permissionArchivedProject `
                 -e PERMISSION_FIXTURE_PROJECT=$fixtureProject `
+                -e PERMISSION_ARCHIVED_CONVERSATION=$permissionArchivedConversation `
+                -e PERMISSION_FIXTURE_CONVERSATION=$fixtureOwnerConversation `
                 -e PERMISSION_OWNER_RUN=$fixtureOwnerRun `
                 -e PERMISSION_EDITOR_RUN=$fixtureRun `
                 golang:1.25-bookworm go run -buildvcs=false ./tests/permission_rpc
@@ -223,6 +227,7 @@ try {
         $permissionViewerProject = '00000000-0000-4000-8000-000000000303'
         $permissionAgentlessProject = '00000000-0000-4000-8000-000000000304'
         $permissionArchivedProject = '00000000-0000-4000-8000-000000000305'
+        $permissionArchivedConversation = '00000000-0000-4000-8000-000000000403'
         $fixtureConversation = '00000000-0000-4000-8000-000000000401'
         $fixtureMessage = '00000000-0000-4000-8000-000000000501'
         $fixtureRun = '00000000-0000-4000-8000-000000000601'
@@ -239,9 +244,9 @@ try {
         }
         $cleanupSql = @"
 BEGIN;
-DELETE FROM runs WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation');
-DELETE FROM messages WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation');
-DELETE FROM conversations WHERE id IN ('$fixtureConversation','$fixtureOwnerConversation');
+DELETE FROM runs WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
+DELETE FROM messages WHERE conversation_id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
+DELETE FROM conversations WHERE id IN ('$fixtureConversation','$fixtureOwnerConversation','$permissionArchivedConversation');
 DELETE FROM project_agents WHERE project_id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
 DELETE FROM project_members WHERE project_id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
 DELETE FROM projects WHERE id IN ('$fixtureProject','$permissionEditorProject','$permissionViewerProject','$permissionAgentlessProject','$permissionArchivedProject');
@@ -273,7 +278,8 @@ VALUES ('$fixtureProject','00000000-0000-4000-8000-000000000201','00000000-0000-
 ('$permissionArchivedProject','00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000101');
 INSERT INTO conversations(id,owner_id,agent_id,project_id,title,status)
 VALUES ('$fixtureConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B editor guard conversation','active'),
-('$fixtureOwnerConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B owner guard conversation','active');
+('$fixtureOwnerConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$fixtureProject','Package B owner guard conversation','active'),
+('$permissionArchivedConversation','00000000-0000-4000-8000-000000000101','00000000-0000-4000-8000-000000000201','$permissionArchivedProject','Permission archived conversation','active');
 INSERT INTO messages(id,conversation_id,sender_type,sender_id,role,content,status)
 VALUES ('$fixtureMessage','$fixtureConversation','user','00000000-0000-4000-8000-000000000102','user','editor fixture trigger','completed'),
 ('$fixtureOwnerMessage','$fixtureOwnerConversation','user','00000000-0000-4000-8000-000000000101','user','owner fixture trigger','completed');
@@ -307,6 +313,8 @@ END `$`$;
             $env:PERMISSION_AGENTLESS_PROJECT = $permissionAgentlessProject
             $env:PERMISSION_ARCHIVED_PROJECT = $permissionArchivedProject
             $env:PERMISSION_FIXTURE_PROJECT = $fixtureProject
+            $env:PERMISSION_ARCHIVED_CONVERSATION = $permissionArchivedConversation
+            $env:PERMISSION_FIXTURE_CONVERSATION = $fixtureOwnerConversation
             $env:PERMISSION_OWNER_RUN = $fixtureOwnerRun
             $env:PERMISSION_EDITOR_RUN = $fixtureRun
             $go = Join-Path $root '.tools\go\bin\go.exe'

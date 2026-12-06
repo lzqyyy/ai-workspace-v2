@@ -308,7 +308,9 @@ bool project_action_changes_state(std::string_view action)
            action == "project.member.remove" || action == "project.agent.add" ||
            action == "project.agent.remove" || action == "project.archive" ||
            action == "conversation.create" || action == "message.send" ||
-           action == "run.retry" || action == "run.cancel" || action == "agent.use" ||
+           action == "run.start" || action == "run.retry" || action == "run.cancel" ||
+           action == "agent.use" || action == "room.write" || action == "room.invitation.accept" ||
+           action == "room.plugin.configure" ||
            action == "capability_gap.create" || action == "capability_gap.update" ||
            action == "capability_gap.confirm";
 }

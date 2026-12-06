@@ -4,7 +4,7 @@
 - 主责 Agent：QA/COORD
 - 分支 / 提交：agent/core/m2-h05-gap-version / 9631c1d
 - 开始时间：2026-12-06
-- 完成时间：2026-12-06（等待最终 head GitHub CI）
+- 完成时间：2026-12-06（最终 head CI 通过，等待 COORD 合并审查）
 
 ## 完成内容
 
@@ -56,7 +56,7 @@ python -m py_compile tests/e2e.py tests/request_limits.py tests/specialty_proxy.
 git diff --check: PASS
 ```
 
-本地 `./scripts/test.ps1 -Docker` 已通过 contract、Go test/vet、前端状态和连接池阶段；重建 Worker 镜像时外部 Docker Hub 认证连接超时，未完成本地全量。最终门禁以推送后的 GitHub CI 为准。
+本地 `./scripts/test.ps1 -Docker` 已通过 contract、Go test/vet、前端状态和连接池阶段；重建 Worker 镜像时外部 Docker Hub 认证连接超时，未完成本地全量。GitHub Actions run `47648899500` 在 head `d476c79` 上完整通过（7m47s），日志确认九项专项均执行且 `All specialty Docker checks passed.`。
 
 ## 验收映射
 
@@ -80,7 +80,7 @@ git diff --check: PASS
 ## 已知问题与风险
 
 - `grpcio-tools` 仍由临时 Python 容器在线安装；已启用 `--no-cache-dir`、重试和超时，CI 仍依赖包索引可用性。
-- 完整 CI 是最终门禁；当前状态保持 REVIEW。
+- GitHub CI 已通过；当前仅等待 COORD 合并审查。
 
 ## 需要其他 Agent 处理的事项
 

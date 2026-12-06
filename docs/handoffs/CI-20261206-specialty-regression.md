@@ -2,7 +2,7 @@
 
 - 状态：REVIEW
 - 主责 Agent：QA/COORD
-- 分支 / 提交：agent/core/m2-h05-gap-version / f73126c
+- 分支 / 提交：agent/core/m2-h05-gap-version / 9631c1d
 - 开始时间：2026-12-06
 - 完成时间：2026-12-06（等待最终 head GitHub CI）
 

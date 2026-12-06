@@ -56,7 +56,17 @@ python -m py_compile tests/validate_contracts.py
 ./scripts/test-contracts.ps1 -Docker
 ```
 
-结果：本地构建在 `apt-get update` 的 `archive.ubuntu.com noble/universe` 重试约 278 秒后人工中止，未进入契约检查；这是当前网络/镜像源问题。等价本地契约校验和 Python 编译已通过，GitHub CI 仍须完成 Docker/protoc 门禁。
+结果：本地构建在 `apt-get update` 的 `archive.ubuntu.com noble/universe` 重试约 278 秒后人工中止，未进入契约检查；这是当前网络/镜像源问题。等价本地契约校验和 Python 编译已通过。
+
+GitHub Actions `MVP CI` run [47636078640](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47636078640)：
+
+```text
+head_sha: 5ae45362935efcf67a9d24b8cde3db4155991809
+conclusion: success
+duration: 5m22s
+```
+
+凭据扫描、Docker stack 构建/启动、Docker 回归与停止均通过。
 
 ## 验收映射
 
@@ -64,11 +74,11 @@ python -m py_compile tests/validate_contracts.py
 - C++/Worker 产生的事件与 SSE 契约标题定义一致：通过；新增事件若未进入常量或文档会使契约测试失败。
 - AGENTS 当前候选、范围、实现状态、权限和迁移基线更新：通过。
 - 架构红线、REST/Proto 语义、数据库迁移与业务代码未变：通过。
-- GitHub CI：待自动同步后用远端结果确认。
+- GitHub CI：通过（run 47636078640，success）。
 
 ## 已知问题与风险
 
-- 本地 Docker 契约镜像构建受 Ubuntu 软件源重试阻塞；最终门禁依赖 GitHub CI。
+- 本地 Docker 契约镜像构建受 Ubuntu 软件源重试阻塞；同一契约与 Docker 门禁已由 GitHub CI run 47636078640 通过。
 - SSE 文档版本为 V1.2.0，但 ConversationEvent `schema_version` 保持 `1.0`，两者含义不同且在文档中已明确。
 - AGENTS 的扩展项标记为候选分支 REVIEW，未声称已合并或已发布。
 

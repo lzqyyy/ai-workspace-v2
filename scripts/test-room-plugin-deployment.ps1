@@ -17,32 +17,33 @@ function Invoke-Compose([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "docker compose failed: $($Arguments -join ' ')" }
 }
 
-function Get-ComposeContainer([string]$Service) {
-    $id = (& docker @script:composeArgs 'ps', '-a', '-q', $Service 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) { throw "docker compose ps failed for service: $Service" }
-    if (!$id) { throw "Compose service has no container: $Service" }
+function Find-ComposeContainer([string]$Service) {
+    $id = (& docker ps -a --filter "label=com.docker.compose.project=$projectName" --filter "label=com.docker.compose.service=$Service" --format '{{.ID}}' 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "docker ps failed for service: $Service" }
     return $id
 }
 
-function Show-FailureLogs {
-    & docker @script:composeArgs 'logs', '--no-color', '--timestamps', '--tail', '200', 'room-plugin-ipc-init', 'room-plugin-runner', 'core'
+function Get-ComposeContainer([string]$Service) {
+    $id = Find-ComposeContainer $Service
+    if (!$id) { throw "Compose service has no container: $Service" }
+    return $id
 }
 
 function Show-FailureDiagnostics {
     Write-Host '--- docker version ---'
     & docker version
     Write-Host '--- compose services ---'
-    & docker @script:composeArgs 'ps', '-a'
-    Write-Host '--- service logs ---'
-    Show-FailureLogs
+    & docker ps -a --filter "label=com.docker.compose.project=$projectName"
 
     foreach ($service in @('room-plugin-ipc-init', 'room-plugin-runner', 'core')) {
-        $id = (& docker @script:composeArgs 'ps', '-a', '-q', $service 2>$null | Out-String).Trim()
-        Write-Host "--- $service inspect ---"
+        $id = (& docker ps -a --filter "label=com.docker.compose.project=$projectName" --filter "label=com.docker.compose.service=$service" --format '{{.ID}}' 2>$null | Out-String).Trim()
+        Write-Host "--- $service logs ---"
         if (!$id) {
             Write-Host 'container not found'
             continue
         }
+        & docker logs --timestamps --tail 200 $id
+        Write-Host "--- $service inspect ---"
         & docker inspect --format 'state={{json .State}} user={{json .Config.User}} read_only={{.HostConfig.ReadonlyRootfs}} cap_add={{json .HostConfig.CapAdd}} cap_drop={{json .HostConfig.CapDrop}} security_opt={{json .HostConfig.SecurityOpt}} network={{json .HostConfig.NetworkMode}} mounts={{json .Mounts}}' $id
     }
 }
@@ -67,47 +68,44 @@ try {
     Invoke-Compose @('down', '-v', '--remove-orphans')
     try {
         Invoke-Compose @('up', '-d', '--build', 'core', 'room-plugin-runner')
+
+        $initId = Get-ComposeContainer 'room-plugin-ipc-init'
+        $initState = 'missing'
+        for ($i = 0; $i -lt 30; $i++) {
+            $initState = (& docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' $initId | Out-String).Trim()
+            if ($initState -eq 'exited 0') { break }
+            if ($initState -match '^exited [1-9]' -or $initState -eq 'dead') { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($initState -ne 'exited 0') {
+            throw "room-plugin-ipc-init did not complete successfully: $initState"
+        }
+
+        $coreId = Get-ComposeContainer 'core'
+        $healthy = $false
+        $state = 'missing'
+        for ($i = 0; $i -lt 120; $i++) {
+            $state = (& docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $coreId | Out-String).Trim()
+            if ($state -eq 'healthy') { $healthy = $true; break }
+            if ($state -in @('unhealthy', 'exited', 'dead')) { break }
+            Start-Sleep -Seconds 1
+        }
+        if (!$healthy) {
+            throw "Core did not become healthy: $state"
+        }
+
+        $runnerId = Get-ComposeContainer 'room-plugin-runner'
+        $runnerState = (& docker inspect --format '{{.State.Status}} {{.RestartCount}}' $runnerId | Out-String).Trim()
+        if ($runnerState -ne 'running 0') {
+            throw "Room plugin runner is not stable: $runnerState"
+        }
+
+        Invoke-Compose @('exec', '-T', 'room-plugin-runner', 'sh', '-c', 'test -S /run/room-plugin-ipc/runner.sock')
     }
     catch {
         Show-FailureDiagnostics
         throw
     }
-
-    $initId = Get-ComposeContainer 'room-plugin-ipc-init'
-    $initState = 'missing'
-    for ($i = 0; $i -lt 30; $i++) {
-        $initState = (& docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' $initId | Out-String).Trim()
-        if ($initState -eq 'exited 0') { break }
-        if ($initState -match '^exited [1-9]' -or $initState -eq 'dead') { break }
-        Start-Sleep -Milliseconds 500
-    }
-    if ($initState -ne 'exited 0') {
-        Show-FailureDiagnostics
-        throw "room-plugin-ipc-init did not complete successfully: $initState"
-    }
-
-    $coreId = Get-ComposeContainer 'core'
-    $healthy = $false
-    $state = 'missing'
-    for ($i = 0; $i -lt 120; $i++) {
-        $state = (& docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $coreId | Out-String).Trim()
-        if ($state -eq 'healthy') { $healthy = $true; break }
-        if ($state -in @('unhealthy', 'exited', 'dead')) { break }
-        Start-Sleep -Seconds 1
-    }
-    if (!$healthy) {
-        Show-FailureLogs
-        throw "Core did not become healthy: $state"
-    }
-
-    $runnerId = Get-ComposeContainer 'room-plugin-runner'
-    $runnerState = (& docker inspect --format '{{.State.Status}} {{.RestartCount}}' $runnerId | Out-String).Trim()
-    if ($runnerState -ne 'running 0') {
-        Show-FailureLogs
-        throw "Room plugin runner is not stable: $runnerState"
-    }
-
-    Invoke-Compose @('exec', '-T', 'room-plugin-runner', 'sh', '-c', 'test -S /run/room-plugin-ipc/runner.sock')
 
     $network = (& docker network ls --filter "label=com.docker.compose.project=$projectName" --filter 'label=com.docker.compose.network=internal' --format '{{.Name}}' | Out-String).Trim()
     if (!$network) { throw 'Compose internal network was not found' }
@@ -142,7 +140,7 @@ PYTHONPATH=/tmp:/src/tests WORKSPACE_E2E_WAIT_LOGIN_QUOTA=1 python tests/deploym
 
     & docker @clientArgs python:3.12-slim sh -lc $clientScript
     if ($LASTEXITCODE -ne 0) {
-        Show-FailureLogs
+        Show-FailureDiagnostics
         throw 'Deployment room plugin regression failed'
     }
     Write-Host 'room plugin compose overlay: PASS'

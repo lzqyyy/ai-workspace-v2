@@ -2,7 +2,7 @@
 
 - 状态：REVIEW
 - 主责 Agent：QA/COORD
-- 分支 / 提交：agent/core/m2-h05-gap-version / 待提交
+- 分支 / 提交：agent/core/m2-h05-gap-version / f73126c
 - 开始时间：2026-12-06
 - 完成时间：2026-12-06（等待最终 head GitHub CI）
 
@@ -56,7 +56,7 @@ python -m py_compile tests/e2e.py tests/request_limits.py tests/specialty_proxy.
 git diff --check: PASS
 ```
 
-完整 `./scripts/test.ps1 -Docker` 与最终 head GitHub CI 结果在推送后补充/确认。
+本地 `./scripts/test.ps1 -Docker` 已通过 contract、Go test/vet、前端状态和连接池阶段；重建 Worker 镜像时外部 Docker Hub 认证连接超时，未完成本地全量。最终门禁以推送后的 GitHub CI 为准。
 
 ## 验收映射
 

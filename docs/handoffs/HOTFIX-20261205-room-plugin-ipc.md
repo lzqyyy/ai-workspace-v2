@@ -104,8 +104,10 @@ GitHub Actions run `47541162576` 已成功构建并启动基础栈，但 `room-p
 
 - 回归脚本在 `up`、init、Core 或 runner 失败时先输出 `docker version`、`compose ps -a`、服务日志和完整容器 inspect 状态，再执行 `down -v`。
 - init 命令改为不可递归、先 `chmod` 后 `chown`，避免对卷内容做递归属主修改及“先改属主后修改模式”的顺序风险；最终仍强制校验 `10001:10001 700`。
-- 本地真实 Compose init 容器已通过：日志为 `0:0 755 -> 10001:10001 700`，退出码 0。
-- 上述修复推送后需由新的 GitHub Actions run 重新执行完整 overlay。
+- 本地真实 Compose init 容器已通过：日志为 `0:0 755 -> 10001:10001 700`，退出码 0；兼容参数 `docker compose ps -a -q` 查询成功。
+- GitHub Actions run `47632820980` 验证初始化命令修复后，Compose `up` 已不再因 init 退出 1 失败，说明 init 权限命令修复生效。
+- 同一 run 随后暴露出回归脚本兼容性问题：GitHub Runner 的 Compose `v2.38.2` 不接受合并短选项 `ps -aq`，返回帮助文本；脚本将帮助文本误当容器 ID，导致 init 状态为空。现已改为 `ps -a -q` 并检查 `$LASTEXITCODE`，诊断函数使用相同兼容参数。
+- 上述脚本修复推送后需由新的 GitHub Actions run 执行完整 overlay。
 
 ## 验收映射
 
@@ -124,7 +126,7 @@ GitHub Actions run `47541162576` 已成功构建并启动基础栈，但 `room-p
 ## 需要其他 Agent 处理的事项
 
 - 新 GitHub Actions run 的完整 overlay 回归通过后，再将本任务从 `REVIEW` 更新为 `DONE`。
-- 若 CI 暴露 runner/Core 启动顺序或插件调用问题，保持当前卷初始化边界并修正回归实现。
+- 新 CI 若继续暴露 runner/Core 启动顺序或插件调用问题，保持当前卷初始化边界并修正回归实现。
 
 ## 下一任务建议
 

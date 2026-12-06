@@ -18,7 +18,8 @@ function Invoke-Compose([string[]]$Arguments) {
 }
 
 function Get-ComposeContainer([string]$Service) {
-    $id = (& docker @script:composeArgs 'ps', '-aq', $Service | Out-String).Trim()
+    $id = (& docker @script:composeArgs 'ps', '-a', '-q', $Service 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "docker compose ps failed for service: $Service" }
     if (!$id) { throw "Compose service has no container: $Service" }
     return $id
 }
@@ -36,7 +37,7 @@ function Show-FailureDiagnostics {
     Show-FailureLogs
 
     foreach ($service in @('room-plugin-ipc-init', 'room-plugin-runner', 'core')) {
-        $id = (& docker @script:composeArgs 'ps', '-aq', $service | Out-String).Trim()
+        $id = (& docker @script:composeArgs 'ps', '-a', '-q', $service 2>$null | Out-String).Trim()
         Write-Host "--- $service inspect ---"
         if (!$id) {
             Write-Host 'container not found'
@@ -81,7 +82,7 @@ try {
         Start-Sleep -Milliseconds 500
     }
     if ($initState -ne 'exited 0') {
-        Show-FailureLogs
+        Show-FailureDiagnostics
         throw "room-plugin-ipc-init did not complete successfully: $initState"
     }
 

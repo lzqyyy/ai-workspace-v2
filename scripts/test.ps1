@@ -37,6 +37,8 @@ if ($Docker) {
         if ($LASTEXITCODE -ne 0) { throw 'Query integrity check failed' }
         & (Join-Path $PSScriptRoot 'test-room-plugin-deployment.ps1')
         if ($LASTEXITCODE -ne 0) { throw 'Room plugin deployment check failed' }
+        & (Join-Path $PSScriptRoot 'test-specialty.ps1') -Docker
+        if ($LASTEXITCODE -ne 0) { throw 'Specialty regression checks failed' }
         Write-Host 'All Docker-first checks passed.'
     }
     finally { Pop-Location }

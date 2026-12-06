@@ -37,7 +37,11 @@ class Client:
                     event_name='';event_data=''
         return events
 def login(client,username='demo',password='demo1234',origin=None):
-    headers={'Origin':origin} if origin else None
+    headers={}
+    if origin: headers['Origin']=origin
+    forwarded=os.environ.get('WORKSPACE_LOGIN_FORWARDED_FOR')
+    if forwarded: headers['X-Forwarded-For']=forwarded
+    headers=headers or None
     body = {'username': username, 'password': password}
     try:
         result = client.request('POST', '/api/v1/auth/login', body, headers=headers)

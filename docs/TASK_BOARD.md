@@ -8,6 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| CI-20261206 专项回归接入 | QA/COORD | REVIEW | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；等待最终 head GitHub CI |
 | DOC-20261206 契约版本与当前事实对齐 | COORD | REVIEW | [交接](handoffs/DOC-20261206-contract-version-alignment.md) |
 | WORKSPACE-STANDALONE-RUN 房间消息工具与独立 Run | COORD | REVIEW | [验收交接](handoffs/room-message-tools-standalone-run.md) |
 | WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | REVIEW | [验收交接](handoffs/room-invitation-codes.md) |

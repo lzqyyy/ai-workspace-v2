@@ -8,6 +8,7 @@
 | 连接池 | `./scripts/test-pool.ps1 -Docker` | 256 请求/32 并发、连接上限、idle/active 归还、PostgreSQL 重启恢复、connect_timeout |
 | Docker 全量 | `./scripts/setup-dev.ps1 -Up` + `./scripts/test.ps1 -Docker` | 契约、Go test/vet、前端检查、连接池、单用户 E2E、2H+2A E2E、Project fixture、迁移重放；不依赖宿主机 Python/protoc/Go |
 | 房间插件 overlay | `./scripts/test-room-plugin-deployment.ps1` | 实际启动基础 Compose + `docker-compose.room-plugins.yml`；校验卷初始化、runner socket、Python 插件发现、成员授权与一次 gRPC 插件调用 |
+| 专项隔离回归 | `./scripts/test-specialty.ps1 -Docker` | 独立 Compose project/数据库/网络串行执行房间聊天、房间角色、账号邀请、双 Core 限流、直连/可信代理、Agent 工具、房间插件、文档审阅与事件通知静态守卫 |
 | C++ 构建 | `./scripts/build.ps1` | Drogon、libpq、OpenSSL、gRPC 链接 |
 | Worker 单元 | `go test ./worker/...` | Mock 流式、提示词、取消 |
 | 前端状态 | `node tests/frontend_state_test.js` | 角色控件、Project 路由、target Agent、Retry 防重、刷新恢复、Conversation `run.available`、共享 Run 发现、SSE 游标/去重 |
@@ -54,13 +55,14 @@
 
 - 宿主脚本会探测 `PYTHON`/`python`/`python3`/`py -3`、`PROTOC`、`.tools/`、Go 与 Node；缺失时给出对应的可直接执行命令。
 - `test-contracts.ps1 -Docker` 使用 `deploy/contract-tools.Dockerfile` 构建并复用本地 `ai-workspace-v2-contract-tools:local` 镜像，内含 Python/PyYAML/protoc，不改宿主环境且无需每次 `apt-get`。
-- `test.ps1 -Docker` 依次执行契约、Go test/vet、前端检查和 E2E；Go 测试复用 `ai-workspace-v2-go-mod` 命名卷，E2E 通过 Compose 内部网络访问 `core:8080`，helper 使用 `GRPC_ADDR=core:50051`。
+- `test.ps1 -Docker` 依次执行契约、Go test/vet、前端检查、连接池、基础 E2E、迁移重放、查询完整性、房间插件 overlay 与 `test-specialty.ps1 -Docker`；Go 测试复用 `ai-workspace-v2-go-mod` 命名卷，E2E 通过 Compose 内部网络访问 `core:8080`，helper 使用 `GRPC_ADDR=core:50051`。
 
 ## 4. 专项测试
 
 - `./scripts/test-lease.ps1`：停止 Worker，使用 gRPC 测试程序领取 queued Job，先以错误 lease 调 `UpdateJobStatus` 并断言 `JOB_LEASE_INVALID`，再用正确 lease 取消清理；随后领取另一 Job、通过 REST 请求取消并等待 lease 过期，断言终态为 `cancelled`、无 `MODEL_TIMEOUT` 且无 assistant 消息；最后恢复 Worker。
 - `./scripts/test-health.ps1`：在 Compose 环境中停/启 PostgreSQL，验证 `/api/v1/health` 的状态码和响应体。
 - `./scripts/test-room-plugin-deployment.ps1`：使用独立 Compose project 和随机宿主机端口启动基础 Compose 与房间插件 overlay，确认初始化服务修正 `nocopy` 卷属主、runner 可创建 Unix Socket，并运行 `tests/deployment_room_plugin.py` 完成真实插件调用；已接入 `test.ps1 -Docker`。
+- `./scripts/test-specialty.ps1 -Docker`：创建随机命名的独立 Compose project、数据库卷与网络，先保持 Worker 停止执行 `room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py` 和 `event_notifications_guard.py`；随后启动第二个 Core，通过 `tests/specialty_proxy.py` 暴露同一代理源地址的两个端口执行 `request_limits.py`，再分别以直连和 `TRUSTED_LOGIN_PROXIES` 执行 `login_proxy.py`。每个用例前清理 `request_rate_limits`，限流用例使用固定 `WORKSPACE_LOGIN_FORWARDED_FOR` 并关闭通用登录重试；所有项目数据使用随机 UUID，清理阶段删除临时容器、卷、网络和测试环境文件。
 - `tests/event_seq_guard.py`：停止 Worker 后领取 queued Job，验证 `event_seq` 跳号/乱序返回 `CONFLICT`，同一事件重复投递仍返回 `duplicate=true`，最后取消 Run。
 
 ## 5. 手动验收
@@ -104,5 +106,15 @@ frontend_browser_2h2a: PASS
 viewer_browser_readonly: PASS
 invalid_target_validation: PASS
 concurrent_multiuser_single_active: PASS
+specialty event notification guard: PASS
+specialty web account invitations: PASS
+specialty room roles: PASS
+specialty room chat: PASS
+specialty document review: PASS
+specialty room plugins: PASS
+specialty room agent tools: PASS
+specialty request limits: PASS
+specialty login proxy direct: PASS
+specialty login proxy trusted: PASS
 migration_restart_replay: PASS
 ```

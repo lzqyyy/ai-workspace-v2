@@ -22,7 +22,7 @@ def expect_error(operation, status, code=None):
 def main():
     bases = [e2e.BASE, os.environ["WORKSPACE_SSE_BASE_URL"]]
     remaining = 60 - time.time() % 60
-    if remaining < 15:
+    if remaining < 45:
         time.sleep(remaining + 0.1)
     client = Client()
     login(client, "demo", "demo1234", origin="http://localhost:8080")

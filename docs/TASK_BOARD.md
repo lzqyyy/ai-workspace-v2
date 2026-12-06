@@ -8,6 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| DOC-20261206 契约版本与当前事实对齐 | COORD | REVIEW | [交接](handoffs/DOC-20261206-contract-version-alignment.md) |
 | WORKSPACE-STANDALONE-RUN 房间消息工具与独立 Run | COORD | REVIEW | [验收交接](handoffs/room-message-tools-standalone-run.md) |
 | WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | REVIEW | [验收交接](handoffs/room-invitation-codes.md) |
 | WORKSPACE-PLUGIN-AGENT-TOOLS 房间插件作为 Agent 工具 | COORD | REVIEW | [交接](handoffs/room-plugin-agent-tools.md) |

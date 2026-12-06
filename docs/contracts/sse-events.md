@@ -1,4 +1,4 @@
-# SSE 事件契约 V1.1.0
+# SSE 事件契约 V1.2.0
 
 - 状态：FROZEN
 - 所有者：COORD
@@ -6,6 +6,7 @@
 - Conversation 发现：浏览器 -> C++ `GET /api/v1/conversations/{conversation_id}/events`
 - 重放：`Last-Event-ID` 优先，其次 `after` 查询参数
 - 编码：UTF-8，`text/event-stream`
+- 版本兼容：V1.2.0 相对 V1.1.0 仅新增 Conversation 事件类型；envelope、`schema_version=1.0`、游标、心跳、回放和 Run SSE 均不变。
 
 ## 1. 帧格式
 
@@ -141,9 +142,9 @@ queued -> running -> succeeded
 - 所有获准访问该房间的成员读取同一 Run 的事件序列。Run SSE URL、envelope 和状态机沿用现有格式。
 - payload 不记录 API Key、Authorization 头或完整敏感提示词到普通日志。
 
-## 6. Conversation 事件流 V1.0
+## 6. Conversation 事件流
 
-Conversation 事件流通知新聊天消息、新 Run 和房间协作区变化。客户端收到 `run.available` 后，使用其中的 `run_id` 订阅既有 Run SSE。
+Conversation 事件流通知新聊天消息、新 Run 和房间协作区变化。契约文档 V1.2.0 新增 `room.workspace.changed` 与 `chat.message.created`；Conversation envelope 的 `schema_version` 仍为 `1.0`，游标和回放语义不变。客户端收到 `run.available` 后，使用其中的 `run_id` 订阅既有 Run SSE。
 
 ### 6.1 帧与游标
 

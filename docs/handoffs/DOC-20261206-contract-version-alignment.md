@@ -1,0 +1,81 @@
+# Handoff: DOC-20261206 契约版本与当前事实对齐
+
+- 状态：REVIEW
+- 主责 Agent：COORD/DOC
+- 分支 / 提交：agent/core/m2-h05-gap-version / 自动同步脚本生成的本次提交
+- 开始时间：2026-12-06
+- 完成时间：2026-12-06
+
+## 目标
+
+修复冻结契约索引、SSE 契约版本和 AGENTS 当前事实基线，并增加自动化版本与 SSE 事件一致性断言，防止后续再次漂移。
+
+## 完成内容
+
+- 将契约索引统一为 `OpenAPI 1.16.0 / Proto 1.5.0 / SSE V1.2.0`。
+- 契约索引补充 `1.14.0`、`1.15.0`、`1.16.0` 的兼容变化，并说明 Proto 1.4.0/1.5.0 与 SSE V1.1.0/V1.2.0 的增量关系。
+- SSE 文档从 V1.1.0 升至 V1.2.0，记录 `room.workspace.changed` 与 `chat.message.created`；明确这仅为契约文档的兼容增量，envelope 的 `schema_version` 仍为 `1.0`。
+- AGENTS 从 `agent_contract 1.1.0` 升至 `1.2.0`，更新候选范围、已实现/未实现、权限语义、7 个 RPC 和迁移 001-025 基线；架构红线未改动。
+- `tests/validate_contracts.py` 新增 OpenAPI/Proto/SSE 与索引版本一致性检查，并从 C++/Worker 事件字面量及 OpenAPI 事件枚举校验 SSE 文档定义。
+- 任务看板新增本任务的 `REVIEW` 记录。`main` 未修改、未合并。
+
+## 修改文件
+
+- `AGENTS.md`
+- `docs/TASK_BOARD.md`
+- `docs/contracts/README.md`
+- `docs/contracts/sse-events.md`
+- `tests/validate_contracts.py`
+- `docs/handoffs/DOC-20261206-contract-version-alignment.md`
+
+## 契约变更
+
+- 兼容：SSE 契约文档 `V1.1.0 -> V1.2.0`，仅累计新增两个 Conversation 事件，未改变 event envelope、`schema_version=1.0`、游标、心跳、回放、Run SSE 或状态机。
+- 无 REST/Proto 语义、数据库迁移或业务代码变更。
+- 版本索引仅对齐已存在的 OpenAPI 1.16.0 与 Proto 1.5.0 事实。
+
+## 验证命令与结果
+
+```powershell
+python tests/validate_contracts.py
+```
+
+```text
+contract validation: PASS
+Contract versions: OpenAPI 1.16.0; Proto 1.5.0; SSE V1.2.0
+OpenAPI operations: 48; RPCs: 7; Run SSE events: 5; Conversation SSE events: 3
+```
+
+```powershell
+python -m py_compile tests/validate_contracts.py
+```
+
+结果：PASS。
+
+```powershell
+./scripts/test-contracts.ps1 -Docker
+```
+
+结果：本地构建在 `apt-get update` 的 `archive.ubuntu.com noble/universe` 重试约 278 秒后人工中止，未进入契约检查；这是当前网络/镜像源问题。等价本地契约校验和 Python 编译已通过，GitHub CI 仍须完成 Docker/protoc 门禁。
+
+## 验收映射
+
+- OpenAPI、Proto、SSE 文件版本与 `docs/contracts/README.md` 一致：通过。
+- C++/Worker 产生的事件与 SSE 契约标题定义一致：通过；新增事件若未进入常量或文档会使契约测试失败。
+- AGENTS 当前候选、范围、实现状态、权限和迁移基线更新：通过。
+- 架构红线、REST/Proto 语义、数据库迁移与业务代码未变：通过。
+- GitHub CI：待自动同步后用远端结果确认。
+
+## 已知问题与风险
+
+- 本地 Docker 契约镜像构建受 Ubuntu 软件源重试阻塞；最终门禁依赖 GitHub CI。
+- SSE 文档版本为 V1.2.0，但 ConversationEvent `schema_version` 保持 `1.0`，两者含义不同且在文档中已明确。
+- AGENTS 的扩展项标记为候选分支 REVIEW，未声称已合并或已发布。
+
+## 需要其他 Agent 处理的事项
+
+- COORD 在 GitHub CI 通过后审查并合并，不在本任务中修改 `main`。
+
+## 下一任务建议
+
+- 合并前确认 CI 的 Docker 契约检查、protobuf 编译和敏感信息扫描全部通过；合并后再更新候选状态。

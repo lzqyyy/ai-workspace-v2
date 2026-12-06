@@ -11,6 +11,7 @@ OPENAPI = ROOT / "api" / "openapi.yaml"
 PROTO = ROOT / "proto" / "workspace.proto"
 SSE = ROOT / "docs" / "contracts" / "sse-events.md"
 ERRORS = ROOT / "docs" / "contracts" / "error-codes.md"
+CONTRACTS_INDEX = ROOT / "docs" / "contracts" / "README.md"
 MIGRATIONS_DIR = ROOT / "db" / "migrations"
 MULTIPLAYER_MIGRATION = MIGRATIONS_DIR / "006_multiplayer_foundation.sql"
 PROJECT_REQUIRED_MIGRATION = MIGRATIONS_DIR / "007_conversation_project_required.sql"
@@ -82,7 +83,32 @@ def main() -> int:
     source = OPENAPI.read_text(encoding="utf-8")
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
-    assert api["info"]["version"] == "1.16.0"
+    api_version = api["info"]["version"]
+    assert api_version == "1.16.0"
+
+    proto = PROTO.read_text(encoding="utf-8")
+    proto_version_match = re.search(r"Contract version: (\d+\.\d+\.\d+)", proto)
+    assert proto_version_match, "proto contract version comment is missing"
+    proto_version = proto_version_match.group(1)
+    assert proto_version == "1.5.0"
+
+    sse = SSE.read_text(encoding="utf-8")
+    sse_version_match = re.search(r"(V\d+\.\d+\.\d+)\s*$", sse.splitlines()[0])
+    assert sse_version_match, "SSE contract version heading is missing"
+    sse_version = sse_version_match.group(1)
+    assert sse_version == "V1.2.0"
+
+    contracts_index = CONTRACTS_INDEX.read_text(encoding="utf-8")
+    index_version_match = re.search(
+        r"`OpenAPI (\d+\.\d+\.\d+) / Proto (\d+\.\d+\.\d+) / SSE (V\d+\.\d+\.\d+)`",
+        contracts_index,
+        re.MULTILINE,
+    )
+    assert index_version_match, "contract index version line is missing"
+    assert index_version_match.groups() == (api_version, proto_version, sse_version), (
+        f"contract index version mismatch: index={index_version_match.groups()} "
+        f"files={(api_version, proto_version, sse_version)}"
+    )
     for ref in set(re.findall(r"#/components/[\w/]+", source)):
         target = api
         for key in ref[2:].split("/"):
@@ -181,8 +207,6 @@ def main() -> int:
         f"error-code mismatch: api={sorted(api_error_codes)} docs={sorted(documented_errors)}"
     )
 
-    proto = PROTO.read_text(encoding="utf-8")
-    assert "Contract version: 1.5.0" in proto
     assert 'package aiworkspace.v1;' in proto
     rpcs = set(re.findall(r"\brpc\s+(\w+)\s*\(", proto))
     assert rpcs == EXPECTED_RPCS, f"RPC mismatch: {sorted(rpcs)}"
@@ -196,13 +220,31 @@ def main() -> int:
             f"GetExecutionContextResponse.{field} is required"
         )
 
-    sse = SSE.read_text(encoding="utf-8")
-    for event in EXPECTED_EVENTS:
-        assert f"`{event}`" in sse, f"missing SSE event: {event}"
+    documented_events = set(
+        re.findall(r"^### (?:6\.\d+ )?`([^`]+)`\s*$", sse, re.MULTILINE)
+    )
+    expected_sse_events = EXPECTED_EVENTS | EXPECTED_CONVERSATION_EVENTS
+    assert expected_sse_events <= documented_events, (
+        f"SSE event missing from contract: {sorted(expected_sse_events - documented_events)}"
+    )
+
+    server_sources = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "server" / "src").glob("*.cpp"))
+    worker_sources = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "worker").rglob("*.go"))
+    conversation_source_events = set(
+        re.findall(r'appendConversationEvent\([^\n]*?,\s*"([^"]+)"\s*,', server_sources)
+    )
+    assert conversation_source_events == EXPECTED_CONVERSATION_EVENTS, (
+        "Conversation SSE source/contract mismatch: "
+        f"source={sorted(conversation_source_events)} contract={sorted(EXPECTED_CONVERSATION_EVENTS)}"
+    )
+    run_source_events = set(
+        re.findall(r"INSERT INTO run_events\([^\n]*VALUES\([^;]*?'((?:run|message)\.[a-z.]+)'", server_sources)
+    ) | set(re.findall(r'EventType:\s*"([^"]+)"', worker_sources))
+    assert run_source_events == EXPECTED_EVENTS, (
+        f"Run SSE source/contract mismatch: source={sorted(run_source_events)} contract={sorted(EXPECTED_EVENTS)}"
+    )
     assert "queued -> running -> succeeded" in sse.replace("\\", "")
     assert "Last-Event-ID" in sse
-    for event in EXPECTED_CONVERSATION_EVENTS:
-        assert f"`{event}`" in sse, f"missing Conversation SSE event: {event}"
 
     compose = yaml.safe_load((ROOT / "deploy" / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
@@ -267,9 +309,10 @@ def main() -> int:
     assert "CREATE TABLE IF NOT EXISTS capability_gaps" in normalized_capability_gap
     assert "CREATE TABLE IF NOT EXISTS capability_gap_versions" in normalized_capability_gap
     assert "PRIMARY KEY (gap_id, version)" in normalized_capability_gap
-    text_corpus = "\n".join(p.read_text(encoding="utf-8") for p in [OPENAPI, PROTO, SSE, ERRORS])
+    text_corpus = "\n".join(p.read_text(encoding="utf-8") for p in [OPENAPI, PROTO, SSE, ERRORS, CONTRACTS_INDEX])
     assert "sk-" not in text_corpus, "possible API key entered the contract tree"
     print("contract validation: PASS")
+    print(f"Contract versions: OpenAPI {api_version}; Proto {proto_version}; SSE {sse_version}")
     print(f"OpenAPI operations: {len(operations)}; RPCs: {len(rpcs)}; Run SSE events: {len(EXPECTED_EVENTS)}; Conversation SSE events: {len(EXPECTED_CONVERSATION_EVENTS)}")
     return 0
 

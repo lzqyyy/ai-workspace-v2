@@ -2,14 +2,14 @@
 
 ```yaml
 agent_contract:
-  version: 1.1.0
+  version: 1.2.0
   project: AI Workspace V2.0 · 基础对话平台
   repository_root: git rev-parse --show-toplevel
   canonical_branch: main
   remote: origin
   current_release: v0.2.0
-  current_candidate: "none; V0.2.0 released"
-  current_scope: L0 + L1 + minimal multiplayer MVP (Project/ProjectMember/shared Conversation/2H+2A)
+  current_candidate: "workspace-room-extensions-20261203 (REVIEW; not merged into main)"
+  current_scope: L0 + L1 + released V0.2.0 multiplayer MVP + REVIEW room workspace, deployed plugins, web account setup/invitations, audit-chain and room authorization extensions
   auto_sync_skill: .agents/skills/github-auto-sync/SKILL.md
   auto_approval_skill: .agents/skills/project-auto-approval/SKILL.md
   codex_project_config: .codex/config.toml
@@ -50,41 +50,51 @@ agent_contract:
 
 ### 已实现
 
-- 原生 HTML/CSS/JavaScript Project-first 登录与多人对话工作台。
-- C++ Drogon REST/SSE Core，含固定上限 PostgreSQL 连接池与获取超时。
-- 6 个 gRPC RPC 与 Go Worker。
-- PostgreSQL 持久化、事务、Job 租约、重试、取消和幂等。
+V0.2.0 已在 `main` 发布。房间工作区、部署插件、网页开户/账号邀请、审计链和房间角色扩展已在候选分支实现并处于 REVIEW，尚未合并 `main`。
+
+- 原生 HTML/CSS/JavaScript Project-first 工作台，覆盖登录、多人对话、房间协作区、文档审阅、插件授权、网页开户/账号邀请和顺序 Agent 点名。
+- C++ Drogon REST/SSE Core，含固定上限 PostgreSQL 连接池、请求限流、共享审计链和 PostgreSQL `LISTEN/NOTIFY` 唤醒。
+- 7 个 gRPC RPC 与 Go Worker；Worker 只领取租约并通过 gRPC 回传事件，不连接 PostgreSQL。
+- PostgreSQL 持久化、事务、Job 租约、重试、取消、幂等和 001-025 只增迁移。
 - Mock 流式 Provider 与 OpenAI-compatible Provider 适配器。
-- Project、ProjectMember、ProjectAgent；owner/editor/viewer 权限与审计；owner-only Project 软归档和脱敏审计读取。
-- Project-first 共享 Conversation、`target_agent_id` 发送、单 active Run（行锁 + partial unique index）和 Project member Run/SSE 权限。
-- 浏览器刷新后的历史恢复、Run SSE 游标回放、Conversation `run.available` 实时发现和 2.5 秒轮询兜底；原生 JS 最小 reducer 管理 Conversation/Message/Agent/Run 游标，并对 Run/Conversation seq gap 重拉快照。
+- Project、ProjectMember、ProjectAgent；owner/editor/viewer 权限、owner-only Project 软归档、脱敏审计读取和受限房间邀请。
+- Project 共享或受邀 Conversation；`/chat` 支持一条消息最多点名 8 个 Agent、房间最多保留 32 个待执行点名，并沿用单 active Run。
+- 房间共享文档、不可变版本恢复、变更提案与审阅；房间角色和 `room.read`/`doc.write`/`doc.review` 资源授权。
+- 房间插件清单、安装/启停、成员授权和 Agent 工具委托；部署 Python 插件在独立无网络运行器中处理授权快照。
+- Conversation 事件由 `009_conversation_events.sql` 持久化，包含 `run.available`、`room.workspace.changed` 和 `chat.message.created`；C++ 在对应写事务内追加。
+- 浏览器刷新后的历史恢复、Run SSE 游标回放、Conversation 事件实时发现和 2.5 秒轮询兜底；原生 JS reducer 对 Run/Conversation seq gap 重拉快照。
 - Message 历史默认 100/最大 200 分页；RunEvent 与 ConversationEvent 单次增量查询最多 200 条。
-- Conversation 事件由 `009_conversation_events.sql` 持久化，C++ 在创建/重试 Run 的同一事务写入。
-- Docker-first 启动、契约/API/双浏览器 E2E、迁移重放和 2H+2A 演示脚本。
-- 本地开发、Docker Compose、Runbook 和交接体系。
-- GitHub 自动同步 Skill（本任务用户明确禁止 push 时以用户指令为准）。
+- 部署密钥保护的首次网页开户、Project Owner 签发的账号邀请、CLI 试点账号、按 IP/用户/SSE 连接的限流与审计链诊断。
+- 能力缺口当前草稿、不可变确认版本和 owner-only 写入/确认。
+- Docker-first 启动、契约/API/双浏览器 E2E、迁移重放、插件 overlay、连接池压力和 2H+2A 演示脚本。
+- 本地开发、Docker Compose、Runbook、任务看板和交接体系。
+- GitHub 自动同步 Skill（当前用户明确禁止的推送或合并操作以用户指令为准）。
 
 ### 尚未实现
 
-- Task / Handoff、通用文件管理、共享记忆和第三方插件加载。
-- 诊断、能力缺口、匹配、Agreement、Trial。
-- 多 Run 并行、消息编辑删除。
-- 正式用户注册、管理员用户管理。
-- 生产 HTTPS 反向代理的已部署实例。
+- Task / Handoff、通用文件管理、共享记忆和面向任意第三方的插件市场/动态代码加载。
+- 私人 Conversation（每人独立上下文）、多 Run 并行、消息编辑删除。
+- 自适应能力匹配、Agreement、Trial。
+- 生产级管理员账号管理后台。
+- 已部署的生产 HTTPS 反向代理实例。
 
 ### 当前权限语义
 
-- Project membership 是 Conversation、Message、Run 与 SSE 的基础授权边界。受邀房间还要求房主身份或已接受的邀请。
-- owner/editor 可创建共享 Conversation、发送消息和使用 Project Agent；viewer 只读。
+- Project membership 是 Conversation、Message、Run、SSE 和房间工作区的基础授权边界；受邀房间还要求房主身份或已接受的邀请。
+- Project owner/editor 默认可写，viewer 只读；房间可覆盖成员 `room_role`，`room.read`/`doc.write`/`doc.review` 仅作用于对应房间，Project viewer 永不获得写权限。
 - owner/editor 只能取消/重试 `runs.initiated_by_user_id = current_user_id` 的 Run；owner 可取消/重试任意 Run。
-- Agent 归 owner 所有；只有 Agent owner 能把自己的 active Agent 加入 Project。
+- Agent 归 owner 所有；只有 Agent owner 能把自己的 active Agent 加入 Project。房间 Agent 文档工具和插件工具还需当前发起者、Agent Owner、房间及委托均有效。
+- Project Owner 管理插件安装/启停；房间管理者授予成员插件权限；Agent Owner 授予对应 Agent 工具委托。停用、撤权、移出房间或 Project 后，下一次服务端检查拒绝调用。
+- 网页首次开户仅在部署密钥有效且入口未关闭时可用；Project Owner 可向指定用户名签发限时一次账号邀请，账号与成员资格原子创建，仅受邀房间仍须单独授权。
 - 非 Project 成员访问 Project 资源统一返回 403；一个 Conversation 同时最多一个 queued/running Run。
 - C++ 连接池默认上限 8、获取超时 5000ms、TCP 建连超时 5s、空闲验证 30s；事务未提交会话归还前会回滚，失效连接不回到池。
-- Conversation 事件与 Run SSE 使用同一房间授权边界，获准的 viewer 可订阅。失去房间访问权限时，下一次读取关闭已连接的流。
+- Conversation 事件与 Run SSE 使用同一房间授权边界，获准的 viewer 可订阅。失去房间访问权限或登录会话失效时，下一次读取关闭已连接流。
 - 集中式 role × action 矩阵同时服务 REST 授权与 gRPC `CheckPermission`；Agent 权限判断显式要求匹配 `project_id`。
 - `CheckPermission` 的 Run cancel/retry 同时校验 `runs.initiated_by_user_id`；Execution Context 携带 `project_id`、`agent_owner_id`、`initiated_by_user_id`。
 - 会话消息视为不可信数据；Worker 不得让消息内容改变授权、Project 范围或工具能力。
 - Project 归档为单向软关闭：owner-only、active Run 时 409、归档后读取保留而写操作 409；成员移除会在同一事务清理其 Project Agent 映射并保留历史。
+- 房间审计仅向具备当前房间访问权的 Project Owner 暴露脱敏记录；审计链诊断可返回失败原因，断点 ID 只在该记录对当前房间可见时返回。
+- 登录按直连/可信代理 IP 每分钟 8 次，已认证写入按用户每分钟 240 次；Run 与 Conversation SSE 共用每 Core 200 个连接名额。
 - 前端按钮状态只用于交互，服务端始终是唯一授权依据。
 
 ## 3. 架构红线
@@ -263,7 +273,7 @@ python tests/e2e.py
 - 本地 PostgreSQL：`127.0.0.1:55432`，数据库 `workspace`。
 - Docker PostgreSQL：内部 `postgres:5432`，不发布宿主机端口。
 - 迁移入口：`db/migrations/*.sql`，由 C++ 启动时执行。
-- 当前迁移：`001_init` 到 `010_single_active_run`。
+- 当前迁移：`001_init` 到 `025_room_member_permissions`；已合并迁移只增不改。
 - 所有迁移必须可重复执行并记录 `schema_migrations`。
 - 不得提交数据库数据、WAL、日志、`pgdata/` 或 `.env`。
 - 破坏性变更必须先写 ADR。

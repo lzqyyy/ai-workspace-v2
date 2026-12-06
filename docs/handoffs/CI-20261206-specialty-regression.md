@@ -75,6 +75,7 @@ git diff --check: PASS
 - 通用登录重试吞掉限流断言的 429：限流专项显式设置 `WORKSPACE_E2E_WAIT_LOGIN_QUOTA=0`。
 - 限流自然分钟余量过短：`request_limits.py` 从 15 秒提高到 45 秒。
 - `docker run` 继承镜像 Compose 标签导致主 Core 匹配到两个容器：主容器查询限定 `container-number=1`。
+- GitHub CI 47647945380 发现 runner 的 uild/ 被 Docker root 写入后，专项临时 env 文件无法创建：已改为系统临时目录，并重新通过本地专项。
 
 ## 已知问题与风险
 

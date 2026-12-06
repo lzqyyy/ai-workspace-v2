@@ -18,8 +18,8 @@ $clientName = "$projectName-client"
 $coreBName = "$projectName-core-b"
 $proxyName = "$projectName-proxy"
 $trustedCoreName = "$projectName-core-trusted"
-$coreBEnvFile = Join-Path $root 'build\specialty-core-b.env'
-$trustedCoreEnvFile = Join-Path $root 'build\specialty-core-trusted.env'
+$coreBEnvFile = Join-Path ([IO.Path]::GetTempPath()) "$projectName-core-b.env"
+$trustedCoreEnvFile = Join-Path ([IO.Path]::GetTempPath()) "$projectName-core-trusted.env"
 $createdContainers = [System.Collections.Generic.List[string]]::new()
 $previous = @{}
 
@@ -192,7 +192,7 @@ $env:REVIEW_REMINDER_AGE_SECONDS = '0'
 
 Push-Location $root
 try {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $coreBEnvFile) | Out-Null
+    New-Item -ItemType Directory -Force -Path ([IO.Path]::GetTempPath()) | Out-Null
     Invoke-Compose @('down', '-v', '--remove-orphans')
     Invoke-Compose @('config', '-q')
     Invoke-Compose @('up', '-d', 'postgres')

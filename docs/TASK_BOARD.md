@@ -8,7 +8,7 @@
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
-| PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | REVIEW | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；权限 RPC 增加 active/archived 对照和 archived read 断言；E2E 与 Docker 全量 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
+| PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | REVIEW | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；权限 RPC 增加 active/archived 对照和 archived read 断言；E2E 与 Docker 全量 PASS，GitHub CI 47652238961 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
 | CI-20261206 专项回归接入 | QA/COORD | REVIEW | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；GitHub CI 47648899500 PASS，等待 COORD 合并审查 |
 | DOC-20261206 契约版本与当前事实对齐 | COORD | REVIEW | [交接](handoffs/DOC-20261206-contract-version-alignment.md) |
 | WORKSPACE-STANDALONE-RUN 房间消息工具与独立 Run | COORD | REVIEW | [验收交接](handoffs/room-message-tools-standalone-run.md) |

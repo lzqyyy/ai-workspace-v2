@@ -42,6 +42,7 @@ git diff --check
 - `go test ./tests/permission_rpc`：PASS（编译检查）。
 - `./scripts/e2e.ps1 -Docker`：PASS；Permission RPC 新断言及 Project API/归档回归均通过。
 - `./scripts/test.ps1 -Docker`：PASS；契约、Worker、前端状态、E2E、连接池、迁移重放、查询完整性、房间插件部署和 specialty 串行回归全部通过。
+- GitHub Actions `MVP CI` 47652238961：PASS（代码提交 `34cffda`）。
 - `git diff --check`：PASS。
 - 本地 Docker Hub 拉取 `debian:bookworm-slim` 时遇到短暂 EOF；为执行本地全量测试，临时将已有本地 `node:24-bookworm-slim` 标记为同名基础镜像。该操作不进入仓库，GitHub CI 必须使用真实基础镜像重新构建。
 
@@ -63,7 +64,7 @@ git diff --check
 - 未知 action 默认拒绝：通过。
 - 无契约、迁移和错误码变化：通过。
 - 权限 RPC/E2E 与 Docker 全量门禁：通过。
-- 最终 head 的 GitHub CI：待自动同步推送后确认。
+- 代码提交 `34cffda` 的 GitHub CI：通过（run 47652238961）。
 
 ## 已知问题与风险
 
@@ -72,7 +73,7 @@ git diff --check
 
 ## 需要其他 Agent 处理的事项
 
-- COORD 合并审查前确认最终 head 的 GitHub CI 绿灯。
+- COORD 进行合并审查；当前任务保持 REVIEW。
 
 ## 下一任务建议
 

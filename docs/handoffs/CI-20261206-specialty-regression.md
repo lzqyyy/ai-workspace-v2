@@ -1,10 +1,11 @@
 # Handoff: CI-20261206 专项回归接入
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责 Agent：QA/COORD
 - 分支 / 提交：agent/core/m2-h05-gap-version / 9631c1d
 - 开始时间：2026-12-06
-- 完成时间：2026-12-06（最终 head CI 通过，等待 COORD 合并审查）
+- 完成时间：2026-12-07（最终代码 head CI 通过，COORD 合并审查完成）
 
 ## 完成内容
 
@@ -80,11 +81,11 @@ git diff --check: PASS
 ## 已知问题与风险
 
 - `grpcio-tools` 仍由临时 Python 容器在线安装；已启用 `--no-cache-dir`、重试和超时，CI 仍依赖包索引可用性。
-- GitHub CI 已通过；当前仅等待 COORD 合并审查。
+- GitHub CI `47738684800` 已通过；当前仅等待合并窗口。
 
 ## 需要其他 Agent 处理的事项
 
-- COORD 审核完整 Docker 回归与最终 head GitHub CI 结果后决定合并。
+- 无；COORD 已完成合并审查，建议 fast-forward。
 
 ## 下一任务建议
 

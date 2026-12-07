@@ -1,6 +1,7 @@
 # 房间 Agent 委托与文档工具
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Worker、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.9.0 增加房间 Agent 工具委托与提案署名。Proto 1.4.0 增加租约内工具调用和执行上下文工具清单。数据库使用新增迁移。
 

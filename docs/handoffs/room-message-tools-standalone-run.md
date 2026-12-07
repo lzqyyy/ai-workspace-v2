@@ -1,6 +1,7 @@
 # Agent 房间消息工具与独立 Run
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Worker、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.13.0、Proto 1.5.0 和迁移 021。新增消息查阅工具和独立 Run，沿用已有租约与 SSE。
 

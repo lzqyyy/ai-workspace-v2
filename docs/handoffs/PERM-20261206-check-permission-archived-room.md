@@ -1,8 +1,9 @@
 # Handoff: PERM-20261206-check-permission-archived-room
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责 Agent：CORE/QA
-- 分支 / 提交：agent/core/m2-h05-gap-version / final head recorded in delivery
+- 分支 / 提交：agent/core/m2-h05-gap-version / 424f0b1（代码提交 34cffda）
 - 开始时间：2026-12-06 20:45 +08:00
 - 完成时间：2026-12-06 20:58 +08:00
 
@@ -73,7 +74,7 @@ git diff --check
 
 ## 需要其他 Agent 处理的事项
 
-- COORD 进行合并审查；当前任务保持 REVIEW。
+- COORD 已完成合并审查；当前任务 DONE，等待 v0.3.0 合并窗口。
 
 ## 下一任务建议
 

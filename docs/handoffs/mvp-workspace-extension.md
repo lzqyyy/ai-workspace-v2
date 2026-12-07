@@ -1,6 +1,7 @@
 # MVP Workspace 扩展
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Worker、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.16.0 加入兼容的纯聊天和顺序 Agent 点名入口，以及试点账号、房间权限和部署插件的受控扩展。现有 `/messages` 单 Agent 入口、Run 状态机和单活动 Run 约束继续有效。
 

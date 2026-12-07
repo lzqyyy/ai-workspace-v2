@@ -1,6 +1,7 @@
 # 房间插件清单与成员授权
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.10.0 增加原生处理器绑定、按成员的插件授权与调用。迁移 018 继承文档统计成员授权，移除无指定成员的速览授权。
 

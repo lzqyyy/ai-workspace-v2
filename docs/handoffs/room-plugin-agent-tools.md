@@ -1,6 +1,7 @@
 # 房间插件作为 Agent 工具
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Worker、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.14.0 增加插件清单的 Agent 工具标记与 `plugin.<id>` 委托范围。迁移 022 扩展现有委托约束。Worker 使用原有 `room_tools` 和 `CallRoomTool`。
 

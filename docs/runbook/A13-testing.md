@@ -4,7 +4,7 @@
 
 | 层 | 命令 | 覆盖 |
 |---|---|---|
-| 契约 | `./scripts/test-contracts.ps1` | OpenAPI、6 RPC、SSE、错误码、Protobuf |
+| 契约 | `./scripts/test-contracts.ps1` | OpenAPI、7 RPC、SSE、错误码、Protobuf |
 | 连接池 | `./scripts/test-pool.ps1 -Docker` | 256 请求/32 并发、连接上限、idle/active 归还、PostgreSQL 重启恢复、connect_timeout |
 | Docker 全量 | `./scripts/setup-dev.ps1 -Up` + `./scripts/test.ps1 -Docker` | 契约、Go test/vet、前端检查、连接池、单用户 E2E、2H+2A E2E、Project fixture、迁移重放；不依赖宿主机 Python/protoc/Go |
 | 房间插件 overlay | `./scripts/test-room-plugin-deployment.ps1` | 实际启动基础 Compose + `docker-compose.room-plugins.yml`；校验卷初始化、runner socket、Python 插件发现、成员授权与一次 gRPC 插件调用 |
@@ -16,7 +16,7 @@
 | Conversation 实时专项 | `python tests/conversation_realtime.py` | `run.available` 字段/低延迟、retry 事件、幂等不重复事件、显式回放、viewer 订阅、非成员 403 |
 | 浏览器 E2E | `./scripts/frontend-e2e.ps1` | 真实 Edge/Chrome 登录、Project-first 单用户发送与流式完成 |
 | 2H+2A 浏览器 E2E | `./scripts/frontend-2h2a-e2e.ps1` | 双浏览器上下文、双人类、双 Agent、共享历史、双方 Conversation/Run SSE、真实目标 Agent、viewer 只读 |
-| 迁移重放 | `./scripts/test-migrations.ps1 -Docker` | project_id NOT NULL、007/008/009/010 唯一迁移行、Core 重启重新执行迁移 |
+| 迁移重放 | `./scripts/test-migrations.ps1 -Docker` | project_id NOT NULL、007-013 唯一迁移行、Core 重启不重放；房间专项覆盖 020-025 |
 | 查询完整性 | `./scripts/test-query-integrity.ps1 -Docker` | 单 active Run 唯一索引、消息/RunEvent 增量查询 EXPLAIN、关键索引存在 |
 | Lease | `./scripts/test-lease.ps1` | 停止 Worker 后领取 queued Job，错误 lease 被拒绝 |
 | 事件序号 | `./scripts/test-lease.ps1` | 跳号/乱序被拒绝，重复事件仍幂等 |

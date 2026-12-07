@@ -1,6 +1,7 @@
 # 房间实时协作、审计界面与反代限流
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、Web、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.15.0 向现有 Conversation SSE 增加 `room.workspace.changed`。复用现有权限、游标与事件表。管理者接受自己的人工提案返回 403。
 

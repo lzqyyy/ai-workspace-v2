@@ -8,8 +8,8 @@ agent_contract:
   canonical_branch: main
   remote: origin
   current_release: v0.2.0
-  current_candidate: "workspace-room-extensions-20261203 (REVIEW; not merged into main)"
-  current_scope: L0 + L1 + released V0.2.0 multiplayer MVP + REVIEW room workspace, deployed plugins, web account setup/invitations, audit-chain and room authorization extensions
+  current_candidate: "v0.3.0-workspace-room-extension (PASS / MERGE-READY; not merged into main)"
+  current_scope: L0 + L1 + released V0.2.0 multiplayer MVP + merge-ready room workspace, deployed plugins, web account setup/invitations, audit-chain and room authorization extensions
   auto_sync_skill: .agents/skills/github-auto-sync/SKILL.md
   auto_approval_skill: .agents/skills/project-auto-approval/SKILL.md
   codex_project_config: .codex/config.toml
@@ -50,7 +50,7 @@ agent_contract:
 
 ### 已实现
 
-V0.2.0 已在 `main` 发布。房间工作区、部署插件、网页开户/账号邀请、审计链和房间角色扩展已在候选分支实现并处于 REVIEW，尚未合并 `main`。
+V0.2.0 已在 `main` 发布。房间工作区、部署插件、网页开户/账号邀请、审计链和房间角色扩展已完成 v0.3.0 候选的最终合并就绪审查，状态为 `PASS / MERGE-READY`；尚未合并 `main`，也未创建 `v0.3.0` tag。最终代码 head `424f0b1` 的 GitHub CI `47738684800` 已通过，验收见 `docs/acceptance/V0.3.0-workspace-room-extension.md`。
 
 - 原生 HTML/CSS/JavaScript Project-first 工作台，覆盖登录、多人对话、房间协作区、文档审阅、插件授权、网页开户/账号邀请和顺序 Agent 点名。
 - C++ Drogon REST/SSE Core，含固定上限 PostgreSQL 连接池、请求限流、共享审计链和 PostgreSQL `LISTEN/NOTIFY` 唤醒。

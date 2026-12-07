@@ -2,7 +2,7 @@
 
 本仓交付当前最小 MVP：两个人类与两个 Agent 在同一 Project、同一共享 Conversation 中协作。浏览器只连接 C++ Core，C++ 是唯一 PostgreSQL 业务写入者，Go Worker 通过 gRPC 领取 Job 并执行 Mock/兼容模型流式调用。
 
-当前状态：`V0.2.0` 已合并 `main`、完成发布门禁并创建 GitHub Release：https://github.com/lzqyyy/ai-workspace-v2/releases/tag/v0.2.0 。验收事实见 `docs/acceptance/V0.2-multiplayer-mvp.md`。
+当前状态：`V0.2.0` 已合并 `main`、完成发布门禁并创建 GitHub Release：https://github.com/lzqyyy/ai-workspace-v2/releases/tag/v0.2.0 。`v0.3.0-workspace-room-extension` 候选已完成合并就绪审查，状态为 `PASS / MERGE-READY`，但尚未合并 `main`、尚未创建 tag 或 Release；验收事实见 `docs/acceptance/V0.3.0-workspace-room-extension.md`。
 
 ```text
 Browser -> C++ HTTP/SSE :8080 -> PostgreSQL :5432
@@ -90,6 +90,7 @@ Docker-first 全量：
 - `docs/evidence/demo-2h2a-report.json`
 - `docs/evidence/health-response.json`
 - `docs/acceptance/V0.2-multiplayer-mvp.md`
+- `docs/acceptance/V0.3.0-workspace-room-extension.md`
 
 ## 文档索引
 

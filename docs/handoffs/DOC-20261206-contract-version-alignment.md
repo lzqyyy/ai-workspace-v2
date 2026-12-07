@@ -1,10 +1,11 @@
 # Handoff: DOC-20261206 契约版本与当前事实对齐
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责 Agent：COORD/DOC
-- 分支 / 提交：agent/core/m2-h05-gap-version / 自动同步脚本生成的本次提交
+- 分支 / 提交：agent/core/m2-h05-gap-version / 424f0b1
 - 开始时间：2026-12-06
-- 完成时间：2026-12-06
+- 完成时间：2026-12-07（最终 COORD 收口）
 
 ## 目标
 
@@ -17,7 +18,7 @@
 - SSE 文档从 V1.1.0 升至 V1.2.0，记录 `room.workspace.changed` 与 `chat.message.created`；明确这仅为契约文档的兼容增量，envelope 的 `schema_version` 仍为 `1.0`。
 - AGENTS 从 `agent_contract 1.1.0` 升至 `1.2.0`，更新候选范围、已实现/未实现、权限语义、7 个 RPC 和迁移 001-025 基线；架构红线未改动。
 - `tests/validate_contracts.py` 新增 OpenAPI/Proto/SSE 与索引版本一致性检查，并从 C++/Worker 事件字面量及 OpenAPI 事件枚举校验 SSE 文档定义。
-- 任务看板新增本任务的 `REVIEW` 记录。`main` 未修改、未合并。
+- 任务看板最初新增本任务的 `REVIEW` 记录；最终 COORD 收口为 `DONE`，`main` 未修改、未合并。
 
 ## 修改文件
 
@@ -80,11 +81,11 @@ duration: 5m22s
 
 - 本地 Docker 契约镜像构建受 Ubuntu 软件源重试阻塞；同一契约与 Docker 门禁已由 GitHub CI run 47636078640 通过。
 - SSE 文档版本为 V1.2.0，但 ConversationEvent `schema_version` 保持 `1.0`，两者含义不同且在文档中已明确。
-- AGENTS 的扩展项标记为候选分支 REVIEW，未声称已合并或已发布。
+- AGENTS 的扩展项在最终收口中标记为 `PASS / MERGE-READY`，仍未声称已合并或已发布。
 
 ## 需要其他 Agent 处理的事项
 
-- COORD 在 GitHub CI 通过后审查并合并，不在本任务中修改 `main`。
+- 无；COORD 已完成最终审查，未修改或合并 `main`。
 
 ## 下一任务建议
 

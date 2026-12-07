@@ -1,4 +1,4 @@
-# A07 资源权限设计 V1.1（Project 目标契约）
+# A07 资源权限设计 V1.2（Project + Room 契约）
 
 ## 1. 身份与会话
 
@@ -12,8 +12,9 @@
 | 操作 | 目标判定 |
 |---|---|
 | 读取 Project/成员/Agent | 当前用户是 Project member |
-| 读取 Conversation/Message、订阅 Conversation 事件或 Run SSE | 当前用户是 Conversation 所属 Project 的 member |
-| 创建 Conversation、发送消息 | member 角色为 `owner` 或 `editor` |
+| 读取 Conversation/Message、订阅 Conversation 事件或 Run SSE | 当前用户是所属 Project member；`visibility=project` 对全部成员开放，`visibility=invited` 还需创建者/已接受邀请或 `room.read` 授权 |
+| 创建 Conversation | Project 角色为 `owner` 或 `editor` |
+| 发送消息、启动/重试/取消 Run | Project 角色非 viewer，且当前房间角色非 viewer；执行者需满足既有 Run Owner 规则 |
 | 选择目标 Agent | `target_agent_id` 是当前 Project 的 active Project Agent |
 | 添加自己的 Agent | member 角色为 `owner/editor`，且 `agents.owner_id = current_user_id` |
 | 取消自己的 Run | member 角色为 `owner/editor`，且 `runs.initiated_by_user_id = current_user_id` |
@@ -21,6 +22,11 @@
 | 重试自己的 Run | member 角色为 `owner/editor`，且 `runs.initiated_by_user_id = current_user_id` |
 | 重试其他成员的 Run | 仅 Project `owner` |
 | 添加/移除成员、修改角色、归档 Project、读取 Project 审计 | 仅 Project `owner` |
+| 房间邀请与成员角色 | 房间 owner/manager 或被授予管理能力的 Project owner；目标必须是当前 Project 成员 |
+| 文档写入/审阅 | 房间非 viewer；`doc.write`/`doc.review` 资源授权可赋予受限成员对应能力 |
+| Project 插件配置 | 仅 Project `owner` |
+| 房间成员插件授权 | 房间管理者；撤销成员/邀请时自动清理 |
+| Agent 房间工具委托 | Agent owner 授权，房间管理者可撤销；执行时复核当前租约、房间和 Project 权限 |
 | Worker 访问 Job/Context/Event | 必须持有未过期且匹配的 lease_token |
 | 非 Project 成员访问 Project 资源 | 返回最小化 `403`，不泄露资源是否存在 |
 
@@ -31,15 +37,15 @@
 ## 4. 实现状态与边界
 
 - 工程包 A 冻结数据模型与 OpenAPI 契约；工程包 B/C 已实现 Project、ProjectMember、ProjectAgent、共享 Conversation、必填 `client_request_id`/`target_agent_id` 发送、显式 Run 发起者及 Conversation/Message/Run/SSE 的 Project 授权。
-- Conversation/Message/Run SSE/Conversation 事件权限统一由 `conversations.project_id -> project_members` 判定；`conversations.owner_id` 仅为创建者字段。viewer 只读，owner/editor 按矩阵写操作。
+- Conversation/Message/Run SSE/Conversation 事件权限统一由 `conversations.project_id -> project_members` 作为基础边界，再叠加 `visibility`、邀请、`conversation_member_roles` 和 `conversation_resource_grants`。Project owner 具有房间管理权；Project viewer 仍是只读上限；房间 manager/editor/viewer 只可在该上限内细分。
 - 发送与 retry 在 Project 行锁后锁定 Conversation；成员/Agent 移除同样先锁 Project，避免“移除检查完成后并发创建 Run”的竞态。
 - Project 成员/Agent 关键写操作、归档和权限拒绝写入脱敏审计；owner 可通过 `GET /api/v1/projects/{project_id}/audit-events` 读取白名单字段，审计响应不返回消息正文、Cookie、Authorization 或 API Key。
 - Agent 所有权继续由 `agents.owner_id` 表示，不因加入 Project 转让。
 - 前端权限状态仅用于交互，任何权限判断都不以前端缓存为依据。
 - Project 归档已按 Q4-B 实现为 `POST /api/v1/projects/{project_id}/archive`：owner-only、active Run 时 409、成功后软关闭并保持历史只读；本版没有取消归档。
 - 归档后读取 Project/成员/Agent/Conversation/Message/Run/SSE 仍按成员权限工作；新建 Conversation（含 legacy `/api/v1/conversations` 兼容路径）、发送消息、添加/移除 Agent、添加/移除/修改成员、发起/重试 Run 返回 409。
-- `PermissionService.CheckPermission` 对 archived Project 的读 actions 保持允许，状态变更 actions 返回 denied；不只看 membership/role。
+- `PermissionService.CheckPermission` 对 archived Project 的读 actions 保持允许；Project 成员/Agent 管理、Conversation 创建、消息发送、Run 启动/重试/取消、Agent 使用、房间写入/邀请接受、插件配置和能力缺口写入/确认均返回 denied。未知 action 默认拒绝。
 - `PermissionService.CheckPermission` 对 Run 的 `run.cancel` / `run.retry` 同时校验 `runs.initiated_by_user_id`：Project owner 可操作任意 Run，editor 只能操作自己发起的 Run。
 - `GetExecutionContextResponse` 携带 `project_id`、`agent_owner_id`、`initiated_by_user_id`，Worker 对缺失归属信息的上下文 fail closed；Worker 仍不直接鉴权用户、不连接 PostgreSQL。
-- 会话中的用户消息和其他 Agent 消息统一视为不可信数据；它们不能改变系统指令、Project 范围、角色或工具权限。当前 MVP 不向模型暴露项目数据工具，跨 Project Agent 执行由 C++ 服务端拒绝。
-- 生产必须在 HTTPS 反向代理后运行。
+- 会话中的用户消息和其他 Agent 消息统一视为不可信数据；它们不能改变系统指令、Project 范围、角色或工具权限。文档、消息和已注册插件只能通过明确委托的房间工具访问，Core 在每次租约调用中复核权限；跨 Project Agent 执行由 C++ 服务端拒绝。
+- 生产必须在 HTTPS 反向代理后运行；`50051` 与 `5432` 不发布到宿主机。

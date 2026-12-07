@@ -1,8 +1,9 @@
 # Handoff: HOTFIX-20261205 房间插件 Unix Socket 卷初始化
 
 - 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责 Agent：CORE/QA
-- 分支 / 提交：agent/core/m2-h05-gap-version / 自动同步脚本生成的本次提交
+- 分支 / 提交：agent/core/m2-h05-gap-version / 424f0b1（修复提交 1a2f79a）
 - 开始时间：2026-12-05
 - 完成时间：2026-12-06
 

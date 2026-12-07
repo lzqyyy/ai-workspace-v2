@@ -1,31 +1,35 @@
 # 基础对话平台任务看板
 
-更新时间：2026-12-06
+更新时间：2026-12-07
 当前版本：V0.2.0（RELEASE）
-发布状态：已合并 `main` 并推送 `origin`；`v0.2.0` tag 与 GitHub Release 已发布：https://github.com/lzqyyy/ai-workspace-v2/releases/tag/v0.2.0
+候选版本：V0.3.0 workspace room extension（PASS / MERGE-READY）
+发布状态：`v0.2.0` 已合并 `main` 并发布；`v0.3.0` 候选尚未合并、尚未创建 tag，最终代码 head `424f0b1`，GitHub CI 47738684800 PASS
 
 ## 当前任务
 
+v0.3.0 收口统一证据：最终代码 head `424f0b1`，GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS；详细验收见 [V0.3.0 验收记录](acceptance/V0.3.0-workspace-room-extension.md)。
+
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
-| PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | REVIEW | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；权限 RPC 增加 active/archived 对照和 archived read 断言；E2E 与 Docker 全量 PASS，GitHub CI 47652238961 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
-| CI-20261206 专项回归接入 | QA/COORD | REVIEW | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；GitHub CI 47648899500 PASS，等待 COORD 合并审查 |
-| DOC-20261206 契约版本与当前事实对齐 | COORD | REVIEW | [交接](handoffs/DOC-20261206-contract-version-alignment.md) |
-| WORKSPACE-STANDALONE-RUN 房间消息工具与独立 Run | COORD | REVIEW | [验收交接](handoffs/room-message-tools-standalone-run.md) |
-| WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | REVIEW | [验收交接](handoffs/room-invitation-codes.md) |
-| WORKSPACE-PLUGIN-AGENT-TOOLS 房间插件作为 Agent 工具 | COORD | REVIEW | [交接](handoffs/room-plugin-agent-tools.md) |
-| WORKSPACE-ROOM-COLLABORATION 房间实时协作、审计界面与反代限流 | COORD | REVIEW | [交接](handoffs/room-collaboration-followup.md) |
-| WORKSPACE-MVP-EXTENSION 聊天点名、房间权限、试点开户和部署插件 | COORD | REVIEW | [交接](handoffs/mvp-workspace-extension.md) |
-| WORKSPACE-AUDIT-CI 房间审计诊断与 GitHub CI | COORD | REVIEW | [验收交接](handoffs/room-audit-ci.md) |
-| WORKSPACE-PLUGIN-MEMBER-GRANTS 房间插件清单及成员授权 | COORD | REVIEW | [验收交接](handoffs/room-plugin-member-grants.md) |
-| WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | REVIEW | [验收交接](handoffs/room-agent-tools.md) |
+| PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | DONE | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；active/archived 对照与默认拒绝断言通过；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
+| CI-20261206 专项回归接入 | QA/COORD | DONE | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS |
+| DOC-20261206 契约版本与当前事实对齐 | COORD | DONE | OpenAPI 1.16.0 / Proto 1.5.0 / SSE V1.2.0 与代码、事件和迁移索引一致；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS；[交接](handoffs/DOC-20261206-contract-version-alignment.md) |
+| WORKSPACE-STANDALONE-RUN 房间消息工具与独立 Run | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[验收交接](handoffs/room-message-tools-standalone-run.md) |
+| WORKSPACE-ROOM-CODES 房间邀请码与试点账号 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[验收交接](handoffs/room-invitation-codes.md) |
+| WORKSPACE-PLUGIN-AGENT-TOOLS 房间插件作为 Agent 工具 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[交接](handoffs/room-plugin-agent-tools.md) |
+| WORKSPACE-ROOM-COLLABORATION 房间实时协作、审计界面与反代限流 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[交接](handoffs/room-collaboration-followup.md) |
+| WORKSPACE-MVP-EXTENSION 聊天点名、房间权限、试点开户和部署插件 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[交接](handoffs/mvp-workspace-extension.md) |
+| WORKSPACE-AUDIT-CI 房间审计诊断与 GitHub CI | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[验收交接](handoffs/room-audit-ci.md) |
+| WORKSPACE-PLUGIN-MEMBER-GRANTS 房间插件清单及成员授权 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[验收交接](handoffs/room-plugin-member-grants.md) |
+| WORKSPACE-AGENT-TOOLS 房间 Agent 委托与文档工具 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；[验收交接](handoffs/room-agent-tools.md) |
+| CLOSEOUT-20261207 v0.3.0 合并就绪审查 | COORD | DONE | 最终代码 head `424f0b1`；GitHub CI 47738684800 PASS；无 P0/P1 阻断项，建议 fast-forward；见 [验收](acceptance/V0.3.0-workspace-room-extension.md) 与 [交接](handoffs/CLOSEOUT-20261207-v030-merge-readiness.md) |
 | G00 独立仓与目录骨架 | COORD | DONE | 独立 Git 仓、CMake、目录与 README |
 | G01 冻结契约 | COORD | DONE | OpenAPI 3.1、Proto、SSE、错误码、ADR |
 | G02 数据库 ER 与迁移 | CORE | DONE | ER 图、只增幂等迁移、空库自动初始化 |
 | G03 QA 运行骨架 | QA | DONE | Mock Provider、Compose、运行脚本 |
 | G10 C++ 基础 REST | CORE | DONE | 登录、Agent、会话、消息、权限 |
 | G11 Run/Job 编排与 SSE | CORE | DONE | 事务创建、租约、事件、回放、取消 |
-| G12 C++ gRPC 服务 | CORE | DONE | 6 RPC |
+| G12 C++ gRPC 服务 | CORE | DONE | 7 RPC（含 CheckPermission） |
 | G13 Worker 主循环与租约 | WORKER | DONE | Claim、Heartbeat、完成/失败/取消 |
 | G14 模型适配器与 Mock | WORKER | DONE | Mock + OpenAI-compatible |
 | G15 前端登录与对话 | WEB | DONE | 原生 HTML/CSS/JS 工作台 |

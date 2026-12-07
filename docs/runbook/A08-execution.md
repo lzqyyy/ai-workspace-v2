@@ -1,4 +1,4 @@
-# A08 Agent 执行流程 V1.0
+# A08 Agent 执行流程 V1.1
 
 ## 1. 状态机
 
@@ -28,6 +28,8 @@ queued -> running -> succeeded
 
 任何一步失败全部回滚，不产生“有消息但无任务”的半成品。
 
+`POST /conversations/{id}/chat` 保存一条聊天消息并顺序登记最多 8 个点名 Agent；普通消息可在 active Run 存在时发送，待执行点名不占 active Run 槽位。Worker 在上一项 Run 进入终态后领取下一项，当前无权项标记为 skipped。独立 Run 不创建用户消息，提示词保存在 `runs.standalone_prompt`，最终只新增 Agent 回复。
+
 ## 3. Worker 执行
 
 1. gRPC `ClaimNextJob` 使用 `FOR UPDATE SKIP LOCKED` 领取 Job。
@@ -37,6 +39,7 @@ queued -> running -> succeeded
 5. Worker `UpdateJobStatus` 提交成功内容或统一错误码。
 6. C++ 事务内幂等写最终 assistant message、终态事件和 Run 状态。
 7. Browser 通过 SSE 先回放已持久化事件，再接收实时事件。
+8. 房间文档、消息查阅和已注册插件仅通过 gRPC `CallRoomTool` 在有效 Run 租约内调用；Core 每次复核发起者、Agent Owner、房间、委托、安装/启停和资源授权。
 
 ## 4. SSE 序号
 

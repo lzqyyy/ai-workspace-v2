@@ -1,6 +1,7 @@
 # 房间审计链诊断与 GitHub CI
 
-- 状态：REVIEW
+- 状态：DONE
+- 最终合并就绪证据：GitHub Actions [47738684800](https://github.com/lzqyyy/ai-workspace-v2/actions/runs/47738684800) PASS（代码 head `424f0b1`）；见 [V0.3.0 验收记录](../acceptance/V0.3.0-workspace-room-extension.md)。
 - 主责：COORD（Core、QA）
 - CONTRACT-CHANGE-REQUEST：REST 1.11.0 增加房间审计接口，迁移 019 增加诊断函数并保留布尔接口。房间记录继续脱敏，诊断使用全局链，断点标识按房间可见性返回。
 

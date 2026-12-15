@@ -1,0 +1,10 @@
+{
+	admin off
+}
+
+{$DOMAIN} {
+	reverse_proxy core:8080 {
+		# SSE 必须流式透传：禁止缓冲，否则事件会被攒到连接结束才到达浏览器。
+		flush_interval -1
+	}
+}

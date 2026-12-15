@@ -20,6 +20,12 @@
 | `MOCK_DELAY_MS` | Worker | 250 | Mock 片段间隔 |
 | `MODEL_TIMEOUT_MS` | Worker | 120000 | 单次模型超时 |
 | `MODEL_API_KEY` | Worker | 空 | 仅真实 Provider 使用，禁止提交 |
+| `DISABLE_DEMO_ACCOUNTS` | Core | false | 生产设 true：启动时禁用 `demo`/`other` 并撤销其会话 |
+| `MODEL_PROVIDER_TYPE` | Core | 空 | `mock` 或 `openai_compatible`；非空时启动时更新默认 Provider 行 |
+| `MODEL_PROVIDER_NAME` | Core | Mock Stream/Default Model | 默认 Provider 展示名 |
+| `MODEL_PROVIDER_BASE_URL` | Core | 空 | `openai_compatible` 必填，必须 `https://`（除非 `ALLOW_INSECURE_MODEL_URL=true`） |
+| `MODEL_PROVIDER_MODEL` | Core | 空 | `openai_compatible` 必填，模型名 |
+| `ALLOW_INSECURE_MODEL_URL` | Core + Worker | false | 仅本地测试允许 HTTP 模型地址；生产保持 false |
 
 ## 2. Docker 启动
 
@@ -113,3 +119,4 @@ curl.exe http://localhost:8080/api/v1/health
 - 模型密钥通过 Secret 注入 Worker。
 - 反向代理、Core、Postgres 使用私有网络和最小权限账户。
 - 监控：健康检查、queued 任务年龄、running 租约过期数、失败率、SSE 重连率。
+- 生产编排、Caddy TLS、演示账号关闭、模型 Provider 配置、备份与恢复脚本：见 `docs/runbook/A16-production.md`。

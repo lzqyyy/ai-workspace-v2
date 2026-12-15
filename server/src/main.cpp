@@ -54,6 +54,20 @@ int main(int argc, char* argv[])
         database.applyMigrations(config.migrations_dir);
 
         CoreService service(config);
+        stage = "startup.policy";
+        LOG_INFO << "startup stage=startup.policy";
+        const auto policy = service.applyStartupPolicy();
+        if (config.disable_demo_accounts) {
+            LOG_WARN << "demo accounts disabled seen=" << policy.value("demo_accounts_seen", 0)
+                     << " newly_disabled=" << policy.value("demo_accounts_disabled", 0);
+        }
+        if (policy.value("model_provider_configured", false)) {
+            LOG_INFO << "model provider configured type=" << policy.value("model_provider_type", "")
+                     << " model=" << policy.value("model_provider_model", "");
+            if (policy.value("model_provider_type", "") == "mock") {
+                LOG_WARN << "model provider is mock; set MODEL_PROVIDER_TYPE=openai_compatible for real models";
+            }
+        }
         stage = "grpc.start";
         LOG_INFO << "startup stage=grpc.start";
         std::promise<std::shared_ptr<grpc::Server>> grpc_started;

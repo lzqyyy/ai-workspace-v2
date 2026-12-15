@@ -47,3 +47,12 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 
 .room-diff-added{background:#e5f5e9;color:#174d2a}
 .room-diff-removed{background:#fce9e9;color:#751e22}
 .room-stat-list{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.intake summary{cursor:pointer;font-size:14px;font-weight:600;line-height:1.6}
+.intake .muted{margin:8px 0 12px;font-size:12px;line-height:1.6}
+.dialog #intake-form{padding:0;gap:10px}
+.intake-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+.intake-fields label{min-width:0;gap:6px;font-size:12px}
+.intake-fields textarea,.intake-fields input{padding:10px;font-size:13px;line-height:1.5;resize:vertical;min-width:0}
+.intake-fields label:last-child{grid-column:1/-1}
+.intake-fields :is(textarea,input):read-only{background:var(--surface);color:var(--ink)}

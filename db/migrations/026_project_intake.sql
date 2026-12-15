@@ -1,0 +1,12 @@
+BEGIN;
+
+ALTER TABLE projects
+    ADD COLUMN IF NOT EXISTS goal VARCHAR(2000),
+    ADD COLUMN IF NOT EXISTS deliverables VARCHAR(2000),
+    ADD COLUMN IF NOT EXISTS deadline DATE,
+    ADD COLUMN IF NOT EXISTS existing_capabilities VARCHAR(2000),
+    ADD COLUMN IF NOT EXISTS constraints VARCHAR(2000),
+    ADD COLUMN IF NOT EXISTS intake_revision INTEGER NOT NULL DEFAULT 1 CHECK (intake_revision > 0);
+
+INSERT INTO schema_migrations(version) VALUES ('026_project_intake') ON CONFLICT DO NOTHING;
+COMMIT;

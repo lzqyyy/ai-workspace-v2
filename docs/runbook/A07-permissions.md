@@ -11,7 +11,8 @@
 
 | 操作 | 目标判定 |
 |---|---|
-| 读取 Project/成员/Agent | 当前用户是 Project member |
+| 读取 Project/成员/Agent | 当前用户是 Project member。发起资料仅从获授权的单项目详情返回 |
+| 修改项目发起资料 | 活动项目 owner，校验当前修订号。归档或修订号冲突返回 409 |
 | 读取 Conversation/Message、订阅 Conversation 事件或 Run SSE | 当前用户是所属 Project member；`visibility=project` 对全部成员开放，`visibility=invited` 还需创建者/已接受邀请或 `room.read` 授权 |
 | 创建 Conversation | Project 角色为 `owner` 或 `editor` |
 | 发送消息、启动/重试/取消 Run | Project 角色非 viewer，且当前房间角色非 viewer；执行者需满足既有 Run Owner 规则 |

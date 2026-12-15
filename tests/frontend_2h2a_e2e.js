@@ -97,7 +97,7 @@ class CDP {
     await login(ownerPage,'demo'); await login(editorPage,'other');
     const editorUser=await api(editorPage,'GET','/api/v1/me');
     const unique=Date.now().toString(36);
-    const project=await api(ownerPage,'POST','/api/v1/projects',{name:`2H2A UI ${unique}`,description:'Two humans, two Agents browser acceptance'});
+    const project=await api(ownerPage,'POST','/api/v1/projects',{name:`2H2A UI ${unique}`,description:'Two humans, two Agents browser acceptance',intake:{goal:'Shared demo'}});
     await api(ownerPage,'POST',`/api/v1/projects/${project.id}/members`,{user_id:editorUser.id,role:'editor'});
     const ownerAgent=await api(ownerPage,'POST','/api/v1/agents',{name:`Owner UI Agent ${unique}`,system_prompt:'Reply as Owner UI Agent.'});
     await api(ownerPage,'POST',`/api/v1/projects/${project.id}/agents`,{agent_id:ownerAgent.id});
@@ -108,6 +108,19 @@ class CDP {
     await selectProject(ownerPage,project.id); await selectProject(editorPage,project.id);
     await ownerPage.waitFor(`document.getElementById('conversation-title').textContent === '${conversation.title}'`,25000,'owner shared conversation');
     await editorPage.waitFor(`document.getElementById('conversation-title').textContent === '${conversation.title}'`,25000,'editor shared conversation');
+    async function checkIntake(page, editable) {
+      const access = await page.evaluate(`(() => {
+        document.getElementById('project-settings').click();
+        document.getElementById('project-intake').open = true;
+        const goal = document.querySelector('#intake-form [name=goal]');
+        const canSave = document.getElementById('save-intake').getClientRects().length > 0;
+        document.getElementById('project-settings-dialog').close();
+        return [goal.value, !goal.readOnly, canSave];
+      })()`);
+      assert.deepStrictEqual(access, ['Shared demo', editable, editable]);
+    }
+    await checkIntake(ownerPage, true);
+    await checkIntake(editorPage, false);
     const ownerAccessUi=await ownerPage.evaluate(`(()=>({auditHidden:document.getElementById('audit-section').classList.contains('hidden'),archiveHidden:document.getElementById('archive-project').hidden}))()`);
     const editorAccessUi=await editorPage.evaluate(`(()=>({auditHidden:document.getElementById('audit-section').classList.contains('hidden'),archiveHidden:document.getElementById('archive-project').hidden}))()`);
     assert.strictEqual(ownerAccessUi.auditHidden,false,'owner must see audit entry'); assert.strictEqual(ownerAccessUi.archiveHidden,false,'owner must see archive entry');
@@ -205,6 +218,7 @@ class CDP {
     await editorPage.waitFor("document.readyState === 'complete'",20000,'viewer reload');
     await editorPage.waitFor("document.getElementById('role-badge').textContent === 'viewer'",25000,'viewer role');
     await editorPage.waitFor("document.getElementById('message-input').disabled && document.getElementById('new-conversation').disabled && !document.getElementById('readonly-note').classList.contains('hidden')",20000,'viewer readonly UI');
+    await checkIntake(editorPage, false);
     const viewerControls=await editorPage.evaluate(`(()=>({inputDisabled:document.getElementById('message-input').disabled,sendDisabled:document.getElementById('send-button').disabled,conversationDisabled:document.getElementById('new-conversation').disabled,retryHidden:document.getElementById('retry-button').classList.contains('hidden'),auditHidden:document.getElementById('audit-section').classList.contains('hidden'),archiveHidden:document.getElementById('archive-project').hidden}))()`);
     assert.strictEqual(viewerControls.inputDisabled,true); assert.strictEqual(viewerControls.sendDisabled,true); assert.strictEqual(viewerControls.conversationDisabled,true); assert.strictEqual(viewerControls.retryHidden,true); assert.strictEqual(viewerControls.auditHidden,true); assert.strictEqual(viewerControls.archiveHidden,true);
     const exceptions=[...ownerPage.cdp.exceptions,...editorPage.cdp.exceptions];

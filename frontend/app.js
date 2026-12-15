@@ -152,6 +152,7 @@ function applyPermissions() {
   els.retryButton.disabled = state.retrying;
   els.readonlyNote.classList.toggle('hidden', !viewer && !archived);
   els.readonlyNote.textContent = archived ? 'Project 已归档，当前为只读历史。' : '当前为 viewer，只读查看共享消息与 SSE 运行状态。';
+  $('save-intake').classList.toggle('hidden', !canManage());
   els.showMemberForm.classList.toggle('hidden', !canManage());
   els.addAgentControls.classList.toggle('hidden', !canWrite());
   els.auditSection.classList.toggle('hidden', !hasProject || state.role !== 'owner');
@@ -1324,15 +1325,62 @@ function startPolling() {
 function stopPolling() { if (state.pollTimer) clearInterval(state.pollTimer); state.pollTimer = null; }
 
 function openProjectDialog() {
-  els.projectError.textContent = ''; els.projectNameInput.value = ''; els.projectDescriptionInput.value = '';
+  els.projectError.textContent = ''; els.projectForm.reset(); $('create-intake').open = false;
   els.projectCreateDialog.showModal(); setTimeout(() => els.projectNameInput.focus(), 30);
 }
 async function createProject(event) {
   event.preventDefault(); els.projectError.textContent = ''; els.projectSubmit.disabled = true;
   try {
-    const project = await api('/api/v1/projects', {method: 'POST', body: JSON.stringify({name: els.projectNameInput.value.trim(), description: els.projectDescriptionInput.value.trim() || null})});
+    const body = {name: els.projectNameInput.value.trim(), description: els.projectDescriptionInput.value.trim() || null};
+    const intake = intakeValues(els.projectForm);
+    if (Object.values(intake).some(Boolean)) body.intake = intake;
+    const project = await api('/api/v1/projects', {method: 'POST', body: JSON.stringify(body)});
     state.projects.unshift(project); renderProjectSelect(); els.projectCreateDialog.close(); await selectProject(project.id); toast('Project 已创建');
   } catch (error) { els.projectError.textContent = error.message; } finally { els.projectSubmit.disabled = false; }
+}
+function intakeValues(form) {
+  return Object.fromEntries(Array.from(new FormData(form), ([key, value]) => [key, value.trim() || null]));
+}
+function renderIntake() {
+  const project = state.project;
+  const form = $('intake-form');
+  const missing = [];
+  for (const field of form.querySelectorAll('[name]')) {
+    field.value = project.intake[field.name] ?? '';
+    field.readOnly = !canManage() || $('save-intake').disabled;
+    if (!field.value) missing.push(field.labels[0].firstChild.textContent);
+  }
+  $('intake-progress').textContent = project.intake_complete ? '已填齐 5/5' : '已填 ' + (5 - missing.length) + '/5';
+  $('intake-note').textContent = (canManage() ? '项目全体成员可见。' : '当前只读。') +
+    (missing.length ? '诊断前还需补充' + missing.join('、') + '。' : '已满足诊断所需的资料要求。');
+  $('intake-error').textContent = '';
+}
+async function saveIntake(event) {
+  event.preventDefault();
+  if (!canManage()) return;
+  const project = state.project;
+  const button = $('save-intake');
+  const error = $('intake-error');
+  button.disabled = true;
+  const inputs = event.target.querySelectorAll('[name]');
+  inputs.forEach(field => { field.readOnly = true; });
+  error.textContent = '';
+  try {
+    const saved = await api('/api/v1/projects/' + encodeURIComponent(project.id), {
+      method: 'PATCH', body: JSON.stringify({intake: intakeValues(event.target), expected_intake_revision: project.intake_revision})
+    });
+    if (state.project !== project) return;
+    state.project = saved;
+    renderIntake();
+    toast('项目发起资料已保存');
+    void loadAuditEvents();
+  } catch (err) {
+    if (state.project === project) error.textContent = err.status === 409
+      ? '资料已更新或项目已归档。请先复制未保存的内容，再刷新页面核对。' : err.message;
+  } finally {
+    button.disabled = false;
+    inputs.forEach(field => { field.readOnly = !canManage(); });
+  }
 }
 function openProjectSettings() {
   if (!state.project) return; els.settingsError.textContent = ''; els.memberForm.classList.add('hidden');
@@ -1345,6 +1393,8 @@ function openProjectSettings() {
     $('project-account-invite-form').reset();
     clearIssuedAccountInvitation();
   }
+  renderIntake();
+  $('project-intake').open = false;
   els.projectSettingsDialog.showModal();
 }
 function clearIssuedAccountInvitation() {
@@ -1519,7 +1569,9 @@ async function archiveCurrentProject() {
   els.settingsError.textContent = '';
   try {
     const project = await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/archive`, {method: 'POST'});
-    state.project = project; state.projects = state.projects.map((item) => item.id === project.id ? project : item);
+    if (state.project?.id !== project.id) return;
+    state.project = {...state.project, ...project}; renderIntake();
+    state.projects = state.projects.map((item) => item.id === project.id ? project : item);
     renderProjectHeader(); applyPermissions(); await refreshProjectData(); await loadAuditEvents(); toast('Project 已归档');
   } catch (error) { els.settingsError.textContent = error.message; }
 }
@@ -1579,12 +1631,19 @@ function bindEvents() {
   $('account-setup-form')?.addEventListener('submit', submitAccountSetup);
   $('account-setup-dialog')?.addEventListener('close', () => $('account-setup-form').reset());
   els.newConversation.addEventListener('click', createConversation); els.newAgent.addEventListener('click', showAgentDialog);
+  $('create-intake').append($('intake-fields').content.cloneNode(true));
+  $('intake-form').prepend($('intake-fields').content.cloneNode(true));
+  $('intake-form').addEventListener('submit', saveIntake);
   els.newProject.addEventListener('click', openProjectDialog); els.projectSettings.addEventListener('click', openProjectSettings);
   els.projectSelect.addEventListener('change', () => selectProject(els.projectSelect.value)); els.projectForm.addEventListener('submit', createProject);
   els.agentForm.addEventListener('submit', createAgent); els.memberForm.addEventListener('submit', addMember);
   $('project-account-invitations')?.addEventListener('toggle', () => void loadAccountInvitations());
   $('project-account-invite-form')?.addEventListener('submit', issueAccountInvitation);
-  els.projectSettingsDialog.addEventListener('close', clearIssuedAccountInvitation);
+  els.projectSettingsDialog.addEventListener('close', () => {
+    clearIssuedAccountInvitation();
+    $('intake-form').reset();
+  });
+  els.projectCreateDialog.addEventListener('close', () => els.projectForm.reset());
   els.showMemberForm.addEventListener('click', () => els.memberForm.classList.toggle('hidden')); els.addOwnedAgent.addEventListener('click', addOwnedAgent);
   els.archiveProject.addEventListener('click', archiveCurrentProject); els.refreshAudit.addEventListener('click', loadAuditEvents);
   els.newCapabilityGap.addEventListener('click', openCapabilityGapForm); els.capabilityGapForm.addEventListener('submit', createCapabilityGap);

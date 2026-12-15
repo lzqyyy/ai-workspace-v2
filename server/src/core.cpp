@@ -95,6 +95,64 @@ Json project_json(PgResult& r, int row)
         {"created_at", r.get(row, 5)}, {"updated_at", r.get(row, 6)}};
 }
 
+constexpr const char* intake_fields[] = {"goal", "deliverables", "deadline", "existing_capabilities", "constraints"};
+
+Json project_detail(PgSession& s, const std::string& project_id, const std::string& user_id)
+{
+    auto r = s.query(std::string("SELECT ") + kProjectColumns +
+        ",p.goal,p.deliverables,to_char(p.deadline,'YYYY-MM-DD'),p.existing_capabilities,p.constraints,p.intake_revision "
+        "FROM projects p JOIN project_members m ON m.project_id=p.id WHERE p.id=$1 AND m.user_id=$2",
+        {project_id, user_id});
+    if (!r.rows()) throw ServiceError(403, "FORBIDDEN", "project is not accessible");
+    auto result = project_json(r, 0);
+    bool complete = true;
+    int column = 7;
+    for (const auto* key : intake_fields) {
+        const bool missing = r.is_null(0, column);
+        result["intake"][key] = missing ? Json(nullptr) : Json(r.get(0, column));
+        if (missing) complete = false;
+        ++column;
+    }
+    result["intake_revision"] = std::stoi(r.get(0, column));
+    result["intake_complete"] = complete;
+    return result;
+}
+
+bool valid_deadline(const std::string& date)
+{
+    if (date.size() != 10 || date[4] != '-' || date[7] != '-') return false;
+    for (size_t i = 0; i < date.size(); ++i)
+        if (i != 4 && i != 7 && (date[i] < '0' || date[i] > '9')) return false;
+    const auto year = std::stoi(date.substr(0, 4));
+    return year > 0 && (std::chrono::year(year) / std::stoi(date.substr(5, 2)) / std::stoi(date.substr(8))).ok();
+}
+
+void apply_intake(Json& target, const Json& fields)
+{
+    if (!fields.is_object() || fields.empty())
+        throw ServiceError(400, "VALIDATION_FAILED", "intake requires at least one field");
+    for (const auto& [key, value] : fields.items()) {
+        if (std::find(std::begin(intake_fields), std::end(intake_fields), key) == std::end(intake_fields))
+            throw ServiceError(400, "VALIDATION_FAILED", "unknown intake field");
+        if (!value.is_null()) {
+            const auto text = json_string(fields, key);
+            if (trim(text).empty() || text.find('\0') != std::string::npos || utf8_codepoint_length(text) > 2000)
+                throw ServiceError(400, "VALIDATION_FAILED", key + " must contain 1 to 2000 characters");
+            if (key == "deadline" && !valid_deadline(text))
+                throw ServiceError(400, "VALIDATION_FAILED", "deadline must be a valid YYYY-MM-DD date");
+        }
+        target[key] = value;
+    }
+}
+
+void save_intake(PgSession& s, const std::string& project_id, const Json& intake, int revision)
+{
+    s.query("UPDATE projects SET goal=$2::jsonb->>'goal',deliverables=$2::jsonb->>'deliverables',"
+            "deadline=($2::jsonb->>'deadline')::date,existing_capabilities=$2::jsonb->>'existing_capabilities',"
+            "constraints=$2::jsonb->>'constraints',intake_revision=$3,updated_at=now() WHERE id=$1",
+            {project_id, intake.dump(), std::to_string(revision)});
+}
+
 Json project_member_json(PgResult& r, int row)
 {
     return {
@@ -288,7 +346,7 @@ bool project_role_allows(std::string_view role, std::string_view action)
         mask = 0b111;
     } else if (action == "project.member.add" || action == "project.member.role_change" ||
                action == "project.member.remove" || action == "project.archive" ||
-               action == "project.audit.read" || action == "audit.read" ||
+               action == "project.audit.read" || action == "audit.read" || action == "project.intake.update" ||
                action == "capability_gap.create" || action == "capability_gap.update" ||
                action == "capability_gap.confirm" || action == "room.plugin.configure") {
         mask = 0b001;
@@ -304,7 +362,7 @@ bool project_role_allows(std::string_view role, std::string_view action)
 
 bool project_action_changes_state(std::string_view action)
 {
-    return action == "project.member.add" || action == "project.member.role_change" ||
+    return action == "project.intake.update" || action == "project.member.add" || action == "project.member.role_change" ||
            action == "project.member.remove" || action == "project.agent.add" ||
            action == "project.agent.remove" || action == "project.archive" ||
            action == "conversation.create" || action == "message.send" ||
@@ -809,7 +867,9 @@ Json CoreService::listProjects(const std::string& user_id, const std::string&)
 
 Json CoreService::createProject(const std::string& user_id, const Json& body, const std::string& request_id)
 {
-    require_allowed_fields(body, {"name", "description"});
+    require_allowed_fields(body, {"name", "description", "intake"});
+    Json intake = Json::object();
+    if (body.contains("intake")) apply_intake(intake, body["intake"]);
     const std::string name = json_string(body, "name");
     require_text(name, "name", 120);
     Json description = nullptr;
@@ -826,6 +886,7 @@ Json CoreService::createProject(const std::string& user_id, const Json& body, co
     try {
         const auto project_id = insertOwnedProject(s, user_id, name,
             description.is_null() ? std::nullopt : std::optional<std::string>(description.get<std::string>()), request_id);
+        if (!intake.empty()) save_intake(s, project_id, intake, 1);
         auto project = s.query(std::string("SELECT ") + kProjectColumns + " FROM projects p WHERE p.id=$1",
                                {project_id});
         s.commit();
@@ -853,9 +914,39 @@ Json CoreService::getProject(const std::string& user_id, const std::string& proj
     require_uuid(project_id, "project_id");
     auto s = db_.session();
     requireProjectRole(s, project_id, user_id, false, "project.read", request_id);
-    auto r = s.query(std::string("SELECT ") + kProjectColumns + " FROM projects p WHERE p.id=$1", {project_id});
-    if (r.rows() != 1) throw ServiceError(404, "NOT_FOUND", "project not found");
-    return project_json(r, 0);
+    return project_detail(s, project_id, user_id);
+}
+
+Json CoreService::updateProjectIntake(const std::string& user_id, const std::string& project_id,
+                                      const Json& body, const std::string& request_id)
+{
+    require_uuid(project_id, "project_id");
+    auto s = db_.session();
+    s.begin();
+    try {
+        requireProjectRole(s, project_id, user_id, true, "project.intake.update", request_id);
+        require_active_project(s, project_id);
+        require_allowed_fields(body, {"intake", "expected_intake_revision"});
+        const auto expected = body.find("expected_intake_revision");
+        if (!body.contains("intake") || expected == body.end() || !expected->is_number_integer() ||
+            *expected < 1 || *expected > INT32_MAX)
+            throw ServiceError(400, "VALIDATION_FAILED", "intake and positive expected_intake_revision required");
+        auto current = project_detail(s, project_id, user_id);
+        if (*expected != current["intake_revision"])
+            throw ServiceError(409, "CONFLICT", "project intake has changed");
+        auto intake = current["intake"];
+        apply_intake(intake, body["intake"]);
+        if (intake != current["intake"]) {
+            save_intake(s, project_id, intake, expected->get<int>() + 1);
+            audit(s, "user", user_id, "project.intake.update", "project", project_id, "success", request_id);
+            current = project_detail(s, project_id, user_id);
+        }
+        s.commit();
+        return current;
+    } catch (...) {
+        s.rollback();
+        throw;
+    }
 }
 
 Json CoreService::archiveProject(const std::string& user_id, const std::string& project_id,

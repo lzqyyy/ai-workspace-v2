@@ -11,7 +11,7 @@
 | `VALIDATION_FAILED` | 400 | 否 | 输入内容不完整或格式错误 | 参数校验失败 |
 | `FORBIDDEN` | 403 | 否 | 无权访问该资源 | 非 Project 成员、Project 角色不足，或 Agent 不属于当前 Project |
 | `NOT_FOUND` | 404 | 否 | 请求的资源不存在 | 不存在或避免枚举 |
-| `CONFLICT` | 409 | 视情况 | 当前操作发生冲突 | 已有 active Run、移除有 active Run 的成员/Agent、归档有 active Run 的 Project、最后 owner 保护或幂等冲突 |
+| `CONFLICT` | 409 | 视情况 | 当前操作发生冲突 | 已有 active Run、移除有 active Run 的成员/Agent、归档有 active Run 的 Project、最后 owner 保护、发起资料修订号冲突或幂等冲突 |
 | `RUN_NOT_CANCELLABLE` | 409 | 否 | 当前运行已结束，无法取消 | 终态取消 |
 | `JOB_LEASE_INVALID` | 409 | 是 | 任务租约已失效 | Worker 租约不匹配或过期 |
 | `MODEL_TIMEOUT` | 200/SSE | 是 | 模型响应超时，请重试 | Provider 超时 |

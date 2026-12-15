@@ -7,6 +7,7 @@
 | model_providers | provider_type, base_url, model_name, secret_ref | API Key 仅存外部 secret_ref 名称 |
 | agents | owner_id, system_prompt, model_provider_id | Agent 身份、所有权与模型配置；加入 Project 不改变 owner_id |
 | projects | id, name, description, status, created_by_user_id | 最小 Project；状态 `active / archived`，归档为单向软关闭，本版不做硬删除或取消归档 |
+| projects | goal, deliverables, deadline, existing_capabilities, constraints, intake_revision | 发起资料，截止日期为 DATE，缺项为 NULL。修订号从 1 开始，只有活动项目 owner 可修改。 |
 | project_members | project_id, user_id, role, added_by_user_id | Project 成员；角色 `owner / editor / viewer`，主键 `(project_id, user_id)` |
 | project_agents | project_id, agent_id, added_by_user_id | Project 可用 Agent 映射；不转让 Agent 所有权，历史 Message/Run 在移除后保留 |
 | conversations | owner_id, agent_id, project_id, visibility, review_reminder_* | `owner_id` 为创建者；`agent_id` 为历史默认 Agent；基础权限归属为 Project membership，`visibility` 与邀请/资源授权共同决定房间访问 |

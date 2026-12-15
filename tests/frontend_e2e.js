@@ -114,6 +114,7 @@ class CDP {
     await evaluate(`(() => {
       document.getElementById('project-name-input').value = 'Browser E2E ${unique}';
       document.getElementById('project-description-input').value = 'Automated Project-first browser acceptance';
+      document.querySelector('#create-intake [name=goal]').value = '校园助手';
       document.getElementById('project-form').requestSubmit();
       return true;
     })()`);
@@ -121,6 +122,44 @@ class CDP {
 
     await evaluate("document.getElementById('project-settings').click()");
     await waitFor("document.getElementById('project-settings-dialog').open", 10000, 'Project settings');
+    assert(await evaluate("document.querySelector('#intake-form [name=goal]').value === '校园助手'"));
+    await evaluate(`(() => {
+      document.getElementById('project-intake').open = true;
+      const form = document.getElementById('intake-form');
+      form.elements.deliverables.value = '演示网页';
+      form.elements.deadline.value = '2028-02-29';
+      form.elements.existing_capabilities.value = '暂无';
+      form.elements.constraints.value = '每天两小时';
+      form.requestSubmit();
+      return true;
+    })()`);
+    await waitFor("document.getElementById('intake-progress').textContent.includes('5/5')");
+    await cdp.send('Page.reload', {}, session);
+    await waitFor(`document.getElementById('project-name').textContent === 'Browser E2E ${unique}' && !document.getElementById('project-settings-dialog').open`);
+    await evaluate("document.getElementById('project-settings').click(); document.getElementById('project-intake').open = true");
+    assert.deepStrictEqual(await evaluate("Object.fromEntries(new FormData(document.getElementById('intake-form')))"),
+      {goal:'校园助手', deliverables:'演示网页', deadline:'2028-02-29', existing_capabilities:'暂无', constraints:'每天两小时'});
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width:375,height:800,deviceScaleFactor:1,mobile:true}, session);
+    assert(await evaluate("document.getElementById('intake-form').getBoundingClientRect().right <= innerWidth"));
+    await cdp.send('Emulation.clearDeviceMetricsOverride', {}, session);
+    if (process.env.INTAKE_SCREENSHOT) {
+      const shot = await cdp.send('Page.captureScreenshot', {format: 'png'}, session);
+      fs.writeFileSync(process.env.INTAKE_SCREENSHOT, Buffer.from(shot.data, 'base64'));
+    }
+    const originalId = await evaluate("document.getElementById('project-select').value");
+    await evaluate(`document.getElementById('project-settings-dialog').close();
+      document.getElementById('new-project').click();
+      document.getElementById('project-name-input').value = 'Quick ${unique}';
+      document.getElementById('project-form').requestSubmit(); true`);
+    await waitFor(`document.getElementById('project-name').textContent === 'Quick ${unique}'`);
+    await evaluate("document.getElementById('project-settings').click()");
+    assert(await evaluate("document.getElementById('intake-progress').textContent.includes('0/5')"));
+    await evaluate(`document.getElementById('project-settings-dialog').close();
+      document.getElementById('project-select').value = '${originalId}';
+      document.getElementById('project-select').dispatchEvent(new Event('change')); true`);
+    await waitFor(`document.getElementById('project-name').textContent === 'Browser E2E ${unique}'`);
+    await evaluate("document.getElementById('project-settings').click()");
+    assert(await evaluate("document.querySelector('#intake-form [name=constraints]').value === '每天两小时'"));
     await evaluate(`(() => {
       document.getElementById('new-capability-gap').click();
       document.getElementById('gap-capability').value = 'Frontend engineering ${unique}';

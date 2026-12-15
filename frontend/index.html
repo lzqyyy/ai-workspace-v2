@@ -132,11 +132,25 @@
     </form>
   </dialog>
 
+  <template id="intake-fields">
+    <div class="intake-fields">
+      <label>项目目标<textarea name="goal" rows="2" maxlength="2000" placeholder="想解决什么问题？"></textarea></label>
+      <label>交付物<textarea name="deliverables" rows="2" maxlength="2000" placeholder="例如，可演示的网页和说明文档"></textarea></label>
+      <label>截止日期<input name="deadline" type="date" min="0001-01-01" max="9999-12-31"></label>
+      <label>已有能力<textarea name="existing_capabilities" rows="2" maxlength="2000" placeholder="技能、人员、Agent 或暂无"></textarea></label>
+      <label>约束<textarea name="constraints" rows="2" maxlength="2000" placeholder="可投入时间、预算、合作方式或暂无"></textarea></label>
+    </div>
+  </template>
+
   <dialog id="project-create-dialog" class="dialog">
     <form id="project-form" method="dialog">
       <div class="dialog-head"><div><p class="eyebrow">PROJECT</p><h2>创建 Project</h2></div><button class="icon-button" type="button" data-close-dialog="project-create-dialog" aria-label="关闭">×</button></div>
       <label>名称<input id="project-name-input" maxlength="120" placeholder="例如：黑客松协作项目" required></label>
       <label>简介<textarea id="project-description-input" rows="4" maxlength="20000" placeholder="项目目标、交付物或协作范围"></textarea></label>
+      <details id="create-intake" class="intake">
+        <summary>项目发起资料 · 可稍后补充</summary>
+        <p class="muted">项目全体成员可见，包括预算等约束。启动诊断前需填齐五项。</p>
+      </details>
       <p id="project-error" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button class="button ghost" type="button" data-close-dialog="project-create-dialog">取消</button><button id="project-submit" class="button primary" type="submit">创建并进入</button></div>
     </form>
@@ -164,6 +178,15 @@
         <div><p class="eyebrow">PROJECT ACCESS</p><h2 id="settings-project-name">Project 详情</h2><p class="muted">成员列表、角色与可用 Agent 均由服务端返回。</p></div>
         <div class="dialog-head-actions"><button id="archive-project" class="button ghost small hidden" type="button">归档 Project</button><button class="icon-button" type="button" data-close-dialog="project-settings-dialog" aria-label="关闭">×</button></div>
       </div>
+
+      <details id="project-intake" class="intake settings-section">
+        <summary>项目发起资料 · <span id="intake-progress"></span></summary>
+        <p class="muted" id="intake-note"></p>
+        <form id="intake-form">
+          <p id="intake-error" class="form-error" role="alert"></p>
+          <div class="dialog-actions"><button id="save-intake" class="button primary small" type="submit">保存资料</button></div>
+        </form>
+      </details>
 
       <section class="settings-section">
         <div class="section-head"><div><h3>成员</h3><p>owner 管理角色；viewer 只读。</p></div><button id="show-member-form" class="button ghost small hidden" type="button">＋ 添加成员</button></div>

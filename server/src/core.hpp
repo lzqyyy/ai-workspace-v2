@@ -37,6 +37,8 @@ public:
     Json createAgent(const std::string& user_id, const Json& body, const std::string& request_id);
     Json listProjects(const std::string& user_id, const std::string& request_id);
     Json createProject(const std::string& user_id, const Json& body, const std::string& request_id);
+    Json updateProjectIntake(const std::string& user_id, const std::string& project_id, const Json& body,
+                             const std::string& request_id);
     Json getProject(const std::string& user_id, const std::string& project_id, const std::string& request_id);
     Json archiveProject(const std::string& user_id, const std::string& project_id, const std::string& request_id);
     Json listProjectMembers(const std::string& user_id, const std::string& project_id, const std::string& request_id);

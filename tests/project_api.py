@@ -75,6 +75,30 @@ def main() -> int:
     project_id = project["id"]
     assert project["created_by_user_id"] == owner_user["id"] and project["status"] == "active"
 
+    path = f"/api/v1/projects/{project_id}"
+    empty = owner.request("GET", path)
+    assert "intake" not in project and not empty["intake_complete"]
+    assert empty["intake_revision"] == 1 and all(v is None for v in empty["intake"].values())
+    fields = {"goal": "校园助手", "deliverables": "demo\nslides", "deadline": "2028-02-29",
+              "existing_capabilities": "暂无", "constraints": "private-budget-AC201"}
+    patch = {"intake": fields, "expected_intake_revision": 1}
+    expect_error(member, "PATCH", path, 403, "FORBIDDEN", patch)
+    for bad in (None, {}, {"deadline": "2027-02-29"}, {"deadline": "0000-01-01"}, {"goal": 2},
+                {"constraints": "  "}, {"goal": "a\0b"}, {"goal": "长" * 2001}, {"role": "owner"}):
+        expect_error(owner, "PATCH", path, 400, "VALIDATION_FAILED", {**patch, "intake": bad})
+    expect_error(owner, "POST", "/api/v1/projects", 400, "VALIDATION_FAILED",
+                 {"name": "Bad intake", "intake": {"deadline": "tomorrow"}})
+    expect_error(owner, "PATCH", path, 400, "VALIDATION_FAILED", {"intake": fields})
+    saved = owner.request("PATCH", path, patch)
+    assert saved["intake_complete"] and saved["intake"] == fields and saved["intake_revision"] == 2
+    expect_error(owner, "PATCH", path, 409, "CONFLICT", {**patch, "intake": {"goal": "stale"}})
+    cleared = owner.request("PATCH", path, {"intake": {"goal": None}, "expected_intake_revision": 2})
+    assert not cleared["intake_complete"] and cleared["intake"] == {**fields, "goal": None}
+    owner.request("PATCH", path, {"intake": {"goal": fields["goal"]}, "expected_intake_revision": 3})
+    patch["expected_intake_revision"] = 4
+    assert owner.request("GET", path)["intake"] == fields
+    assert all("intake" not in p for p in owner.request("GET", "/api/v1/projects")["items"])
+
     gap_path = f"/api/v1/projects/{project_id}/capability-gaps"
     gap = owner.request(
         "POST",
@@ -160,6 +184,8 @@ def main() -> int:
     owner_audit = owner.request("GET", f"/api/v1/projects/{project_id}/audit-events")
     assert any(item["action"] == "project.create" for item in owner_audit["items"]), owner_audit
 
+    assert any(item["action"] == "project.intake.update" for item in owner_audit["items"])
+    assert fields["constraints"] not in json.dumps(owner_audit)
     added = owner.request(
         "POST",
         f"/api/v1/projects/{project_id}/members",
@@ -175,7 +201,8 @@ def main() -> int:
         "FORBIDDEN",
         {"capability": "Design", "priority": "medium", "acceptance_criteria": "Review passes"},
     )
-    assert member.request("GET", f"/api/v1/projects/{project_id}")["id"] == project_id
+    assert member.request("GET", path)["intake"] == fields
+    expect_error(member, "PATCH", path, 403, "FORBIDDEN", patch)
     members = member.request("GET", f"/api/v1/projects/{project_id}/members")["items"]
     assert {item["role"] for item in members} == {"owner", "viewer"}
     assert member.request("GET", f"/api/v1/projects/{project_id}/agents")["items"] == []
@@ -210,6 +237,8 @@ def main() -> int:
         "PATCH", f"/api/v1/projects/{project_id}/members/{member_user['id']}", {"role": "editor"}
     )
     assert promoted["role"] == "editor"
+    assert member.request("GET", path)["intake"] == fields
+    expect_error(member, "PATCH", path, 403, "FORBIDDEN", patch)
     expect_error(
         member,
         "PATCH",
@@ -292,7 +321,7 @@ def main() -> int:
     archive_project = owner.request(
         "POST",
         "/api/v1/projects",
-        {"name": f"Archive Project {uuid.uuid4().hex[:8]}", "description": "Soft close acceptance"},
+        {"name": f"Archive Project {uuid.uuid4().hex[:8]}", "description": "Soft close acceptance", "intake": fields},
     )
     archive_project_id = archive_project["id"]
     archive_gap_path = f"/api/v1/projects/{archive_project_id}/capability-gaps"
@@ -326,7 +355,11 @@ def main() -> int:
     expect_error(member, "POST", f"/api/v1/projects/{archive_project_id}/archive", 403, "FORBIDDEN")
 
     archived = owner.request("POST", f"/api/v1/projects/{archive_project_id}/archive")
-    assert archived["status"] == "archived", archived
+    assert archived["status"] == "archived" and "intake" not in archived
+    archive_path = f"/api/v1/projects/{archive_project_id}"
+    assert owner.request("GET", archive_path)["intake"] == fields
+    expect_error(owner, "PATCH", archive_path, 409, "CONFLICT",
+                 {"intake": {"goal": "changed"}, "expected_intake_revision": 1})
     repeated_archive = owner.request("POST", f"/api/v1/projects/{archive_project_id}/archive")
     assert repeated_archive["status"] == "archived", repeated_archive
     assert owner.request("GET", f"/api/v1/projects/{archive_project_id}")["status"] == "archived"

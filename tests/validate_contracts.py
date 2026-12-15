@@ -41,6 +41,7 @@ EXPECTED_PATHS = {
     ("/api/v1/projects", "post"),
     ("/api/v1/projects", "get"),
     ("/api/v1/projects/{project_id}", "get"),
+    ("/api/v1/projects/{project_id}", "patch"),
     ("/api/v1/projects/{project_id}/archive", "post"),
     ("/api/v1/projects/{project_id}/audit-events", "get"),
     ("/api/v1/projects/{project_id}/room-invitations", "post"),
@@ -84,7 +85,7 @@ def main() -> int:
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
     api_version = api["info"]["version"]
-    assert api_version == "1.16.0"
+    assert api_version == "1.17.0"
 
     proto = PROTO.read_text(encoding="utf-8")
     proto_version_match = re.search(r"Contract version: (\d+\.\d+\.\d+)", proto)
@@ -154,6 +155,8 @@ def main() -> int:
 
     for name in (
         "CreateProjectRequest",
+        "UpdateProjectIntakeRequest",
+        "ProjectIntake",
         "AddProjectMemberRequest",
         "UpdateProjectMemberRequest",
         "AddProjectAgentRequest",

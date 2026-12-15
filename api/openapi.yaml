@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.16.0
+  version: 1.17.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     API requests are same-origin. Protected routes authenticate via an HttpOnly session cookie.
@@ -193,13 +193,37 @@ paths:
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
-          description: Project
+          description: Project with member-only intake
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Project' }
+              schema: { $ref: '#/components/schemas/ProjectDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [Projects]
+      operationId: updateProjectIntake
+      summary: Update intake as the active Project owner
+      description: Omitted fields are retained. Use null to clear. Archived or stale updates return 409.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProjectIntakeRequest' }
+            example: { expected_intake_revision: 1, intake: { goal: Campus demo, deadline: '2027-01-15' } }
+      responses:
+        '200':
+          description: Updated member detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectDetail' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
   /api/v1/projects/{project_id}/archive:
     parameters:
@@ -1377,6 +1401,40 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         description: { type: [string, 'null'], maxLength: 20000 }
+        intake: { $ref: '#/components/schemas/ProjectIntake' }
+    ProjectIntake:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        goal: { $ref: '#/components/schemas/IntakeText' }
+        deliverables: { $ref: '#/components/schemas/IntakeText' }
+        deadline: { type: [string, 'null'], format: date }
+        existing_capabilities: { $ref: '#/components/schemas/IntakeText' }
+        constraints: { $ref: '#/components/schemas/IntakeText' }
+    IntakeText:
+      type: [string, 'null']
+      description: Nonblank text without NUL, or null for missing.
+      minLength: 1
+      maxLength: 2000
+    ProjectDetail:
+      allOf:
+        - $ref: '#/components/schemas/Project'
+        - type: object
+          required: [intake, intake_revision, intake_complete]
+          properties:
+            intake:
+              $ref: '#/components/schemas/ProjectIntake'
+              required: [goal, deliverables, deadline, existing_capabilities, constraints]
+            intake_revision: { type: integer, minimum: 1 }
+            intake_complete: { type: boolean }
+    UpdateProjectIntakeRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_intake_revision, intake]
+      properties:
+        expected_intake_revision: { type: integer, minimum: 1, maximum: 2147483647 }
+        intake: { $ref: '#/components/schemas/ProjectIntake' }
     AddProjectMemberRequest:
       type: object
       additionalProperties: false

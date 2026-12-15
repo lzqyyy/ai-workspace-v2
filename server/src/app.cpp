@@ -342,10 +342,14 @@ void Api::registerRoutes()
     app.registerHandler("/api/v1/projects/{1}", [this](const HttpRequestPtr& req,
                                                        std::function<void(const HttpResponsePtr&)>&& cb,
                                                        const std::string& projectId) {
-        run_json(req, cb, true, [this, projectId](const AuthSession& s, const std::string& rid) {
+        run_json(req, cb, true, [this, req, projectId](const AuthSession& s, const std::string& rid) {
+            if (req->method() == Patch) {
+                enforce_origin(req);
+                return service_.updateProjectIntake(s.user_id, projectId, parse_body(req), rid);
+            }
             return service_.getProject(s.user_id, projectId, rid);
         });
-    }, {Get});
+    }, {Get, Patch});
 
     app.registerHandler("/api/v1/projects/{1}/archive", [this](const HttpRequestPtr& req,
                                                                 std::function<void(const HttpResponsePtr&)>&& cb,

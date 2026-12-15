@@ -1,7 +1,7 @@
 # 数据库 ER 设计 V1.2.0
 
 - 数据库：PostgreSQL 16+
-- 迁移：`db/migrations/001_init.sql` 至 `025_room_member_permissions.sql`
+- 迁移：`db/migrations/001_init.sql` 至 `026_project_intake.sql`
 - 唯一业务写入者：C++ Core
 - Worker 禁止连接 PostgreSQL
 
@@ -80,9 +80,9 @@ erDiagram
 
 `012_room_workspace.sql` 增加会话可见性和邀请。邀请的 Project 成员外键在成员移除时级联删除。文档版本、变更提案和插件授权按会话关联，项目插件的启停状态按 Project 关联。
 
-`013_member_doc_stats_grants.sql` 增加成员级文档统计授权。`014_event_notifications.sql` 为 Run/Conversation 事件增加 PostgreSQL 通知触发器。`015_request_limits_audit_chain.sql` 增加共享限流表、审计链头和链校验触发器。`016_room_digest_and_proactive.sql` 增加房间速览/提醒设置。`017_room_agent_tools.sql` 增加房间 Agent 工具委托和提案来源。`018_member_room_plugin_grants.sql` 改为按成员授权插件。`019_audit_chain_diagnostics.sql` 增加审计链诊断函数。`020_room_invitation_codes.sql` 增加一次性房间邀请码。`021_room_tools_standalone_runs.sql` 增加消息查阅工具和独立 Run 字段。`022_agent_room_plugins.sql` 扩展 Agent 插件委托范围。`023_room_chat.sql` 增加聊天点名队列。`024_web_account_invitations.sql` 增加首次网页开户和账号邀请。`025_room_member_permissions.sql` 增加房间角色与资源授权。
+`013_member_doc_stats_grants.sql` 增加成员级文档统计授权。`014_event_notifications.sql` 为 Run/Conversation 事件增加 PostgreSQL 通知触发器。`015_request_limits_audit_chain.sql` 增加共享限流表、审计链头和链校验触发器。`016_room_digest_and_proactive.sql` 增加房间速览/提醒设置。`017_room_agent_tools.sql` 增加房间 Agent 工具委托和提案来源。`018_member_room_plugin_grants.sql` 改为按成员授权插件。`019_audit_chain_diagnostics.sql` 增加审计链诊断函数。`020_room_invitation_codes.sql` 增加一次性房间邀请码。`021_room_tools_standalone_runs.sql` 增加消息查阅工具和独立 Run 字段。`022_agent_room_plugins.sql` 扩展 Agent 插件委托范围。`023_room_chat.sql` 增加聊天点名队列。`024_web_account_invitations.sql` 增加首次网页开户和账号邀请。`025_room_member_permissions.sql` 增加房间角色与资源授权。026 扩展 projects 发起字段和修订号，不改变关联。
 
-001-010 为 `main` 既有迁移，本次候选未修改；011-025 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。
+001-010 为 `main` 既有迁移，本次候选未修改；011-026 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。
 
 ## 4. 权限查询约束
 

@@ -1,7 +1,7 @@
 # 数据库 ER 设计 V1.2.0
 
 - 数据库：PostgreSQL 16+
-- 迁移：`db/migrations/001_init.sql` 至 `026_project_intake.sql`
+- 迁移：`db/migrations/001_init.sql` 至 `027_candidate_matching.sql`
 - 唯一业务写入者：C++ Core
 - Worker 禁止连接 PostgreSQL
 
@@ -19,6 +19,16 @@ erDiagram
     projects ||--o{ conversations : groups
     projects ||--o{ capability_gaps : identifies
     capability_gaps ||--o{ capability_gap_versions : confirms
+    projects ||--o{ candidate_pool_grants : authorizes
+    users ||--o{ candidate_profiles : controls
+    agents o|--o{ candidate_profiles : represents
+    capability_gap_versions ||--o{ candidate_matches : scopes
+    projects ||--o{ candidate_matches : owns
+    users ||--o{ candidate_matches : initiates
+    candidate_matches ||--o{ candidate_results : ranks
+    candidate_profiles ||--o{ candidate_results : qualifies
+    candidate_results ||--o| candidate_contacts : opens
+    candidate_contacts ||--o{ candidate_notes : contains
     users ||--o{ capability_gaps : edits
     users ||--o{ capability_gap_versions : confirms
     users ||--o{ sessions : authenticates
@@ -82,7 +92,7 @@ erDiagram
 
 `013_member_doc_stats_grants.sql` 增加成员级文档统计授权。`014_event_notifications.sql` 为 Run/Conversation 事件增加 PostgreSQL 通知触发器。`015_request_limits_audit_chain.sql` 增加共享限流表、审计链头和链校验触发器。`016_room_digest_and_proactive.sql` 增加房间速览/提醒设置。`017_room_agent_tools.sql` 增加房间 Agent 工具委托和提案来源。`018_member_room_plugin_grants.sql` 改为按成员授权插件。`019_audit_chain_diagnostics.sql` 增加审计链诊断函数。`020_room_invitation_codes.sql` 增加一次性房间邀请码。`021_room_tools_standalone_runs.sql` 增加消息查阅工具和独立 Run 字段。`022_agent_room_plugins.sql` 扩展 Agent 插件委托范围。`023_room_chat.sql` 增加聊天点名队列。`024_web_account_invitations.sql` 增加首次网页开户和账号邀请。`025_room_member_permissions.sql` 增加房间角色与资源授权。026 扩展 projects 发起字段和修订号，不改变关联。
 
-001-010 为 `main` 既有迁移，本次候选未修改；011-026 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。
+001-010 为 `main` 既有迁移，本次候选未修改；011-027 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。027 建立独立候选档案、匹配和联系关系，不创建项目成员。
 
 ## 4. 权限查询约束
 

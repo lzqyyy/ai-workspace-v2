@@ -1,6 +1,6 @@
 # 冻结契约索引
 
-版本：`OpenAPI 1.17.0 / Proto 1.5.0 / SSE V1.2.0`。房间邀请、插件、Agent 工具和房间角色见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。账号、限流和审计链见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26；REST 1.14.0-1.16.0 与 SSE V1.2.0 契约索引对齐：2026-12-06。
+版本：`OpenAPI 1.18.0 / Proto 1.5.0 / SSE V1.2.0`。房间邀请、插件、Agent 工具和房间角色见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。账号、限流和审计链见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26；REST 1.14.0-1.16.0 与 SSE V1.2.0 契约索引对齐：2026-12-06。
 
 | 契约 | 文件 | 校验 |
 |---|---|---|
@@ -21,6 +21,7 @@
 
 - `1.14.0`（兼容）：插件清单可声明 `agent_tool: true`，已注册只读处理器可经既有 `CallRoomTool` 以 `plugin.<id>` 委托给 Agent；不新增 RPC、端口或数据库迁移语义。
 - `1.15.0`（兼容）：Conversation SSE 增加 `room.workspace.changed`，文档、提案、房间邀请等快照变化复用原事件表、游标和授权边界。
+- 1.18.0 [候选匹配](../adr/ADR-0010-candidate-matching.md)，项目直接添加成员增加 P6 限制。
 - 1.17.0（兼容）：[项目发起](../adr/ADR-0009-project-intake.md) 支持可选创建资料、成员详情和 owner 更新。
 - `1.16.0`（兼容）：增加 `/chat` 顺序 Agent 点名、网页首次开户与 Project 账号邀请、房间角色/资源授权和部署插件隔离运行；Conversation SSE 增加 `chat.message.created`。原 `/messages`、Run 状态机、单 active Run 与既有 Worker RPC 继续有效。
 - `SSE V1.2.0`（兼容）：在 V1.1.0 上累计新增 `room.workspace.changed` 和 `chat.message.created`；Conversation envelope 的 `schema_version` 仍为 `1.0`，游标、心跳、回放和 Run SSE envelope 不变。

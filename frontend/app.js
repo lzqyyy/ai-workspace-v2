@@ -123,7 +123,7 @@ function canRetryLast() { return canWriteRoom() && Boolean(state.lastRunId) && (
 function activeRun() { return state.run && state.run.conversationId === state.activeConversation?.id ? state.run : null; }
 function currentMember() { return state.members.find((member) => member.user_id === state.user?.id) || null; }
 
-function showAuth() { stopPolling(); closeRunStream(); closeConversationStream(); els.workspace.classList.add('hidden'); els.auth.classList.remove('hidden'); els.loginButton.disabled = false; setTimeout(() => $('username').focus(), 20); void refreshAccountBootstrap(); }
+function showAuth() { $('candidate-dialog')?.close?.(); stopPolling(); closeRunStream(); closeConversationStream(); els.workspace.classList.add('hidden'); els.auth.classList.remove('hidden'); els.loginButton.disabled = false; setTimeout(() => $('username').focus(), 20); void refreshAccountBootstrap(); }
 function showWorkspace() { els.auth.classList.add('hidden'); els.workspace.classList.remove('hidden'); }
 function toast(message) { clearTimeout(state.toastTimer); els.toast.textContent = message; els.toast.classList.remove('hidden'); state.toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2600); }
 function formatTime(value) { if (!value) return ''; const date = new Date(value); if (Number.isNaN(date.getTime())) return ''; return new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit'}).format(date); }
@@ -254,6 +254,7 @@ function resetProjectSelection() {
 }
 async function selectProject(projectId) {
   if (!projectId) return;
+  $('candidate-dialog')?.close?.();
   const loadSeq = ++state.projectLoadSeq;
   closeConversationStream();
   closeRunStream(); dispatch({type:'run.clear'});
@@ -1509,11 +1510,200 @@ async function confirmCapabilityGap(gap) {
     await reloadCapabilityGaps(); if (state.role === 'owner') await loadAuditEvents(); toast('缺口版本已确认');
   } catch (error) { els.settingsError.textContent = error.message; await reloadCapabilityGaps(); }
 }
+function candidatePanel(title) {
+  const dialog = $('candidate-dialog'), root = $('candidate-content'), error = $('candidate-error');
+  const user = state.user?.id, project = state.project?.id, token = uuid();
+  dialog.dataset.token = token;
+  $('candidate-title').textContent = title;
+  root.replaceChildren();
+  error.textContent = '';
+  if (!dialog.open) dialog.showModal();
+  const current = () => dialog.open && dialog.dataset.token === token && state.user?.id === user && state.project?.id === project;
+  async function run(operation, button) {
+    if (!current() || button?.disabled) return;
+    if (button) button.disabled = true;
+    error.textContent = '';
+    try { await operation(); }
+    catch (e) {
+      if (!current()) return;
+      if ([401,403].includes(e.status)) root.replaceChildren();
+      error.textContent = e.status === 409 ? '状态已变化或已发起联系。请重新查询或查看候选沟通。' :
+        e.status === 403 ? '当前没有访问权限。' : e.message;
+      error.scrollIntoView({block:'nearest'});
+    } finally { if (button) button.disabled = false; }
+  }
+  function button(text, operation) {
+    return roomButton(text, event => run(operation, event.currentTarget));
+  }
+  return {root, current, run, button};
+}
+
+const candidateModes = {either:'不限', remote:'远程', onsite:'线下'};
+function candidateCard(c) {
+  const card = roomElement('article', '', 'candidate-card');
+  const kind = {human:'真人', agent:'用户 Agent', resource:'资源'}[c.kind];
+  const verified = c.verification === 'campus' ? '校园' : '社群';
+  card.append(roomElement('small', [kind, verified + '身份已核验', c.school, c.city].filter(Boolean).join(' · ')),
+    roomElement('h4', c.label + ' · ' + c.tag),
+    roomElement('p', '能力证据：' + (c.evidence || '暂未提供，能力待确认')),
+    roomElement('p', [c.hours ? '每周可投入 ' + c.hours + ' 小时' : '时间待确认', candidateModes[c.mode], c.terms].join(' · ')));
+  if (c.contact) card.append(roomElement('p', '资源联系入口：' + c.contact));
+  return card;
+}
+
+function candidateText(title, max) {
+  const label = roomElement('label', title);
+  const input = document.createElement('textarea');
+  input.required = true;
+  input.maxLength = max;
+  input.rows = 2;
+  label.append(input);
+  return label;
+}
+
+function showCandidateCenter() {
+  const {root, current, run, button} = candidatePanel('候选档案与沟通');
+  run(async () => {
+    const [profiles, contacts] = await Promise.all([api('/api/v1/candidate-profiles'), api('/api/v1/candidate-contacts')]);
+    if (!current()) return;
+    const inbox = roomSection(root, '候选沟通');
+    inbox.append(button('刷新记录', showCandidateCenter));
+    if (!contacts.items.length) inbox.append(roomElement('p','暂无沟通。收到联系后可在这里回复。','muted'));
+    for (const t of contacts.items) {
+      const card = roomElement('article','','candidate-card');
+      card.append(roomElement('small',t.as_owner ? '我发起的联系' : '收到的联系'),
+        roomElement('h4',[t.candidate_label,t.capability].filter(Boolean).join(' · ')),roomElement('p',t.brief));
+      for (const note of t.notes) card.append(roomElement('p',(note.mine ? '我' : '对方') + ' · ' +
+        new Date(note.created_at).toLocaleString() + '\n' + note.message, note.mine ? 'candidate-mine' : 'candidate-note'));
+      const path = '/api/v1/candidate-contacts/' + t.id;
+      if (t.read_only) card.append(roomElement('small','当前仅可回看历史'));
+      else {
+        const text = candidateText('回复',2000), key = uuid();
+        card.append(text,button('发送回复',async () => {
+          const message = text.lastChild.value.trim();
+          if (!message) throw new Error('请填写回复内容。');
+          await api(path,{method:'POST',body:JSON.stringify({action:'reply',message,client_request_id:key})});
+          if (current()) showCandidateCenter();
+        }));
+      }
+      card.append(button('退出沟通',async () => {
+        if (!window.confirm('退出后双方都无法再阅读这段沟通，确定退出？')) return;
+        await api(path,{method:'POST',body:JSON.stringify({action:'exit'})});
+        if (current()) showCandidateCenter();
+      }));
+      inbox.append(card);
+    }
+    const list = roomSection(root,'我的候选档案');
+    list.append(roomElement('p','核验仅说明校园或社群身份。发布后，获准项目的发起人可以查看档案并联系你。学校和城市可分别授权用于筛选和展示。','muted'));
+    if (!profiles.items.length) list.append(roomElement('p','暂无定向邀请。','gap-empty'));
+    for (const c of profiles.items) {
+      const card = candidateCard(c);
+      const status = {published:'已发布', invited:'待同意', withdrawn:'已撤回', disabled:'已停用'};
+      card.prepend(roomElement('strong',c.pool + ' · ' + status[c.status]));
+      const flags = {};
+      for (const [key,name] of [['school','学校'],['city','城市']]) {
+        const input = document.createElement('input');
+        input.type = 'checkbox'; input.checked = c['share_' + key];
+        flags[key] = input;
+        if (c[key] && c.status !== 'disabled') {
+          const label = roomElement('label','允许筛选并展示' + name + ' · ' + c[key],'candidate-choice');
+          label.prepend(input); card.append(label);
+        }
+      }
+      async function consent(publish) {
+        if (!publish && !window.confirm('撤回后将停止匹配和回复，仍获授权的历史可回看。确定撤回？')) return;
+        await api('/api/v1/candidate-profiles/' + c.id,{method:'PATCH',body:JSON.stringify({
+          revision:c.revision,publish,share_school:flags.school.checked,share_city:flags.city.checked
+        })});
+        if (current()) showCandidateCenter();
+      }
+      if (c.status !== 'disabled') card.append(button(c.status === 'published' ? '更新发布授权' : '同意并发布',() => consent(true)));
+      if (c.status === 'published') card.append(button('撤回发布',() => consent(false)));
+      list.append(card);
+    }
+  });
+}
+
 function selectGapForMatching(gap) {
   if (!canManage() || gap.state !== 'confirmed') return;
-  localStorage.setItem(`workspace.matchingGap.${state.project.id}`, JSON.stringify({gap_id:gap.id, version:gap.confirmed_version}));
-  toast(`已选择确认版本 V${gap.confirmed_version}，候选匹配将在 H08 接入`);
+  const {root,current,run,button} = candidatePanel('找协作者');
+  const base = '/api/v1/projects/' + state.project.id;
+  const key = 'workspace.match.' + state.user.id + '.' + gap.id;
+  const reasons = {skill:'能力标签一致', evidence:'有能力证据', no_evidence:'缺少能力证据', time_unknown:'时间待确认',
+    time_match:'满足每周时间要求',time_listed:'已提供可用时间',school:'学校符合',city:'城市符合',mode:'协作方式符合'};
+  run(async () => {
+    const options = await api(base + '/matching-options');
+    if (!current()) return;
+    root.append(roomElement('h3',gap.capability + ' · 已确认 V' + gap.confirmed_version));
+    if (gap.timeframe) root.append(roomElement('p','时间要求：' + gap.timeframe,'muted'));
+    if (!options.pools.length) return root.append(roomElement('p','该项目尚未获得候选池授权。','gap-empty'));
+    const form = roomElement('form','','gap-form'), results = roomElement('div','','settings-list');
+    function control(name,label,choices) {
+      const wrap = roomElement('label',label);
+      const input = document.createElement(choices ? 'select' : 'input');
+      input.name = name;
+      if (choices) for (const [value,text] of choices) input.add(new Option(text,value));
+      else input.maxLength = 80;
+      wrap.append(input); form.append(wrap);
+      return input;
+    }
+    control('pool','获准候选池',options.pools.map(x => [x,x]));
+    const tag = control('tag','所需能力',[['','选择标准标签'],...options.tags.map(x => [x,x])]);
+    tag.required = true;
+    if (options.tags.includes(gap.capability)) tag.value = gap.capability;
+    control('school','学校（可选）'); control('city','城市（可选）');
+    const hours = control('min_hours','每周至少可投入的小时数');
+    hours.type = 'number'; hours.min = 0; hours.max = 168; hours.placeholder = '不限';
+    control('mode','协作方式',Object.entries(candidateModes));
+    const submit = roomElement('button','查找候选','button primary gap-wide');
+    form.append(submit); root.append(form,results);
+    let sequence = 0;
+    async function load(path,request) {
+      const seq = ++sequence;
+      results.replaceChildren();
+      const page = await api(path,request);
+      if (!current() || seq !== sequence) return;
+      sessionStorage.setItem(key,page.id);
+      const matchPath = base + '/matches/' + page.id;
+      results.append(roomElement('small','匹配于 ' + new Date(page.created_at).toLocaleString() + ' · 规则 V' + page.rule_version));
+      if (page.expired) results.append(roomElement('p','部分或全部结果已过期，失效档案已隐藏。请重新查询。','gap-empty'));
+      else if (!page.items.length) results.append(roomElement('p','当前条件下没有可联系的候选人。可放宽地区或时间要求。','gap-empty'));
+      for (const c of page.items) {
+        const card = candidateCard(c);
+        card.append(roomElement('p','匹配理由：' + c.reasons.map(x => reasons[x]).join('、'),'candidate-reasons'));
+        if (c.kind !== 'resource') {
+          const details = roomElement('details','');
+          const brief = candidateText('获准公开的项目简介',500), text = candidateText('第一条消息',2000);
+          const requestId = uuid();
+          details.append(roomElement('summary',c.kind === 'agent' ? '联系 Agent 所有者' : '联系本人'),
+            roomElement('p','对方将看到以下能力缺口、简介和消息。请勿填写私密资料。'),
+            roomElement('strong',gap.capability),brief,text,button('确认并发送',async () => {
+              if (!brief.lastChild.reportValidity() || !text.lastChild.reportValidity()) return;
+              await api(matchPath + '/contacts',{method:'POST',body:JSON.stringify({
+                profile_id:c.id,client_request_id:requestId,brief:brief.lastChild.value,message:text.lastChild.value
+              })});
+              if (current()) showCandidateCenter();
+            }));
+          card.append(details);
+        }
+        results.append(card);
+      }
+      if (page.has_more) results.append(button('下一页',() => load(matchPath + '?after=' + page.next_after)));
+      if (page.items[0]?.position > 10) results.append(button('回到第一页',() => load(matchPath)));
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      const filters = Object.fromEntries(new FormData(form));
+      filters.min_hours = Number(filters.min_hours);
+      run(() => load(base + '/matches',{method:'POST',body:JSON.stringify({...filters,gap_id:gap.id,
+        version:gap.confirmed_version,client_request_id:uuid()})}),submit);
+    };
+    form.oninput = () => { ++sequence; results.replaceChildren(); };
+    const previous = sessionStorage.getItem(key);
+    if (previous) root.append(button('查看上次结果',() => load(base + '/matches/' + previous)));
+  });
 }
+
 async function loadAuditEvents() {
   if (!state.project || state.role !== 'owner') return;
   try {
@@ -1591,7 +1781,10 @@ async function addMember(event) {
   try {
     await api(`/api/v1/projects/${encodeURIComponent(state.project.id)}/members`, {method: 'POST', body: JSON.stringify({user_id: els.memberUserId.value.trim(), role: els.memberRole.value})});
     els.memberUserId.value = ''; await refreshProjectData(); toast('成员已添加');
-  } catch (error) { els.settingsError.textContent = error.message; }
+  } catch (error) {
+    els.settingsError.textContent = error.message === 'direct membership is unavailable, use bilateral invitation'
+      ? '无法直接添加该用户。候选人入组需要双方确认并接受定向邀请。' : error.message;
+  }
 }
 async function updateMemberRole(userId, role) {
   els.settingsError.textContent = '';
@@ -1625,6 +1818,8 @@ function bindEvents() {
     els.newConversation.textContent = event.target.value === 'invited' ? '＋ 新建受邀房间' : '＋ 新建共享对话';
   });
   setInterval(refreshRoomReminderBadge, 15000);
+  $('candidate-center')?.addEventListener('click', showCandidateCenter);
+  $('candidate-dialog')?.addEventListener('close', () => $('candidate-content').replaceChildren());
   els.loginForm.addEventListener('submit', login); els.logout.addEventListener('click', logout); els.messageForm.addEventListener('submit', sendMessage);
   $('show-account-signup')?.addEventListener('click', () => showAccountSetup('signup'));
   $('show-account-bootstrap')?.addEventListener('click', () => showAccountSetup('bootstrap'));

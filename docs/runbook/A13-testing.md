@@ -59,6 +59,8 @@
 
 ## 4. 专项测试
 
+- `py -3 tests/candidate_matching.py` 在已启动的隔离 Compose 项目中执行，需将 `COMPOSE_PROJECT_NAME` 和 `BASE_URL` 指向同一测试实例。脚本经 Core 创建测试用户和候选档案。覆盖草稿拒绝、校园和城市四种授权、资源和 Agent 归属、稳定分页、多 owner 隔离、回复去重、失效和 P6。测试包含模拟候选，不能作为真实试点记录。
+
 - `./scripts/test-lease.ps1`：停止 Worker，使用 gRPC 测试程序领取 queued Job，先以错误 lease 调 `UpdateJobStatus` 并断言 `JOB_LEASE_INVALID`，再用正确 lease 取消清理；随后领取另一 Job、通过 REST 请求取消并等待 lease 过期，断言终态为 `cancelled`、无 `MODEL_TIMEOUT` 且无 assistant 消息；最后恢复 Worker。
 - `./scripts/test-health.ps1`：在 Compose 环境中停/启 PostgreSQL，验证 `/api/v1/health` 的状态码和响应体。
 - `./scripts/test-room-plugin-deployment.ps1`：使用独立 Compose project 和随机宿主机端口启动基础 Compose 与房间插件 overlay，确认初始化服务修正 `nocopy` 卷属主、runner 可创建 Unix Socket，并运行 `tests/deployment_room_plugin.py` 完成真实插件调用；已接入 `test.ps1 -Docker`。

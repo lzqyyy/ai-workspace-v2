@@ -22,6 +22,15 @@ public:
     CoreService(const CoreService&) = delete;
     CoreService& operator=(const CoreService&) = delete;
 
+    Json candidateProfiles(const std::string& user, const std::string& rid);
+    Json candidateConsent(const std::string& user, const std::string& profile, const Json& body, const std::string& rid);
+    Json matchingOptions(const std::string& user, const std::string& project, const std::string& rid);
+    Json searchCandidates(const std::string& user, const std::string& project, const Json& body, const std::string& rid);
+    Json matchPage(const std::string& user, const std::string& project, const std::string& match, int after, const std::string& rid);
+    Json startContact(const std::string& user, const std::string& project, const std::string& match, const Json& body, const std::string& rid);
+    Json candidateContacts(const std::string& user, const std::string& rid);
+    Json contactAction(const std::string& user, const std::string& contact, const Json& body, const std::string& rid);
+    Json candidateAdmin(const Json& body);
     Json provisionUser(const Json& body);
     Json accountBootstrapStatus();
     Json bootstrapAccount(const Json& body, const std::string& request_id);

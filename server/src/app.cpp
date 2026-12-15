@@ -464,6 +464,66 @@ void Api::registerRoutes()
         });
     }, {Delete});
 
+    app.registerHandler("/api/v1/candidate-profiles", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb) {
+        run_json(req, cb, true, [this](const AuthSession& s, const std::string& rid) {
+            return service_.candidateProfiles(s.user_id, rid);
+        });
+    }, {Get});
+
+    app.registerHandler("/api/v1/candidate-profiles/{1}", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& profile) {
+        run_json(req, cb, true, [this, req, profile](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.candidateConsent(s.user_id, profile, parse_body(req), rid);
+        });
+    }, {Patch});
+
+    app.registerHandler("/api/v1/projects/{1}/matching-options", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& project) {
+        run_json(req, cb, true, [this, project](const AuthSession& s, const std::string& rid) {
+            return service_.matchingOptions(s.user_id, project, rid);
+        });
+    }, {Get});
+
+    app.registerHandler("/api/v1/projects/{1}/matches", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& project) {
+        run_json(req, cb, true, [this, req, project](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.searchCandidates(s.user_id, project, parse_body(req), rid);
+        });
+    }, {Post});
+
+    app.registerHandler("/api/v1/projects/{1}/matches/{2}", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& project, const std::string& match) {
+        run_json(req, cb, true, [this, req, project, match](const AuthSession& s, const std::string& rid) {
+            return service_.matchPage(s.user_id, project, match, static_cast<int>(integer_query_param(req, "after", 0, 0, 2147483647)), rid);
+        });
+    }, {Get});
+
+    app.registerHandler("/api/v1/projects/{1}/matches/{2}/contacts", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& project, const std::string& match) {
+        run_json(req, cb, true, [this, req, project, match](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.startContact(s.user_id, project, match, parse_body(req), rid);
+        });
+    }, {Post});
+
+    app.registerHandler("/api/v1/candidate-contacts", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb) {
+        run_json(req, cb, true, [this](const AuthSession& s, const std::string& rid) {
+            return service_.candidateContacts(s.user_id, rid);
+        });
+    }, {Get});
+
+    app.registerHandler("/api/v1/candidate-contacts/{1}", [this](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb, const std::string& contact) {
+        run_json(req, cb, true, [this, req, contact](const AuthSession& s, const std::string& rid) {
+            enforce_origin(req);
+            return service_.contactAction(s.user_id, contact, parse_body(req), rid);
+        });
+    }, {Post});
+
     app.registerHandler("/api/v1/projects/{1}/capability-gaps", [this](const HttpRequestPtr& req,
                                                                        std::function<void(const HttpResponsePtr&)>&& cb,
                                                                        const std::string& projectId) {

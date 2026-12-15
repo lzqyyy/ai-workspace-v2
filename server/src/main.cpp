@@ -14,8 +14,9 @@ int main(int argc, char* argv[])
 {
     using namespace ws;
     const bool provision = argc == 2 && std::string_view(argv[1]) == "--provision-user";
-    if (argc != 1 && !provision) {
-        std::cerr << "usage: workspace_server [--provision-user]\n";
+    const bool candidate = argc == 2 && std::string_view(argv[1]) == "--candidate-admin";
+    if (argc != 1 && !provision && !candidate) {
+        std::cerr << "usage: workspace_server [--provision-user | --candidate-admin]\n";
         return 2;
     }
     std::string stage = "config.load";
@@ -28,15 +29,15 @@ int main(int argc, char* argv[])
     try {
         LOG_INFO << "startup stage=config.load";
         Config config = Config::load();
-        if (provision) {
-            stage = "account.provision";
-            char line[4097];
+        if (provision || candidate) {
+            stage = candidate ? "candidate.admin" : "account.provision";
+            char line[16385];
             if (!std::cin.getline(line, sizeof line))
                 throw ServiceError(400, "VALIDATION_FAILED", "expected one JSON object on stdin");
             const auto input = ws::Json::parse(line, nullptr, false);
             if (!input.is_object()) throw ServiceError(400, "VALIDATION_FAILED", "expected a JSON object on stdin");
             CoreService service(config);
-            std::cout << service.provisionUser(input).dump() << '\n';
+            std::cout << (candidate ? service.candidateAdmin(input) : service.provisionUser(input)).dump() << '\n';
             return 0;
         }
 

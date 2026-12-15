@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.17.0
+  version: 1.18.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     API requests are same-origin. Protected routes authenticate via an HttpOnly session cookie.
@@ -17,6 +17,7 @@ tags:
   - name: Agents
   - name: Conversations
   - name: Runs
+  - name: Candidates
   - name: Health
 paths:
   /api/v1/auth/login:
@@ -381,7 +382,7 @@ paths:
       tags: [Projects]
       operationId: addProjectMember
       summary: Add an existing user to a Project
-      description: Owner only. A user has at most one role in a Project.
+      description: Owner only. A user has at most one role in a Project. Previously shown human and Agent contacts require bilateral invitation (409).
       parameters:
         - $ref: '#/components/parameters/RequestId'
       requestBody:
@@ -1217,6 +1218,163 @@ paths:
                   status: { type: string, const: degraded }
                   database: { type: string, const: unavailable }
                   version: { type: string, const: 1.0.0 }
+  /api/v1/candidate-profiles:
+    get:
+      operationId: listCandidateProfiles
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: ProfileList
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/candidate-profiles/{profile_id}:
+    patch:
+      operationId: setCandidateConsent
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: profile_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Consent' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Saved' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/matching-options:
+    get:
+      operationId: getMatchingOptions
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: MatchingOptions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchingOptions' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/matches:
+    post:
+      operationId: searchCandidates
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchQuery' }
+      responses:
+        '200':
+          description: MatchPage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/matches/{match_id}:
+    get:
+      operationId: getCandidateMatches
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: match_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: MatchPage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/projects/{project_id}/matches/{match_id}/contacts:
+    post:
+      operationId: contactCandidate
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: project_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: match_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StartContact' }
+      responses:
+        '200':
+          description: ContactId
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactId' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/candidate-contacts:
+    get:
+      operationId: listCandidateContacts
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: ContactList
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/candidate-contacts/{contact_id}:
+    post:
+      operationId: updateCandidateContact
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: contact_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactAction' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Saved' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 components:
   parameters:
     RequestId:
@@ -1255,6 +1413,140 @@ components:
       required: true
       schema: { type: string, format: uuid }
   schemas:
+    CandidateCard:
+      type: object
+      required: [id, kind, label, tag, evidence, hours, mode, terms, verification, position, reasons]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { enum: [human, agent, resource] }
+        label: { type: string }
+        tag: { type: string }
+        evidence: { type: string }
+        hours: { type: [integer, 'null'] }
+        mode: { enum: [either, remote, onsite] }
+        terms: { type: string }
+        school: { type: string }
+        city: { type: string }
+        contact: { type: string }
+        verification: { enum: [campus, community] }
+        position: { type: integer }
+        reasons: { type: array, items: { type: string } }
+    OwnProfile:
+      type: object
+      required: [id, kind, label, tag, evidence, hours, mode, terms, school, city, contact, verification, pool, revision, status, share_school, share_city]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { enum: [human, agent, resource] }
+        label: { type: string }
+        tag: { type: string }
+        evidence: { type: string }
+        hours: { type: [integer, 'null'] }
+        mode: { enum: [either, remote, onsite] }
+        terms: { type: string }
+        school: { type: string }
+        city: { type: string }
+        contact: { type: string }
+        verification: { enum: [campus, community] }
+        pool: { type: string }
+        revision: { type: integer }
+        status: { enum: [invited, published, withdrawn, disabled] }
+        share_school: { type: boolean }
+        share_city: { type: boolean }
+    ProfileList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OwnProfile' } }
+    Consent:
+      type: object
+      additionalProperties: false
+      required: [revision, publish, share_school, share_city]
+      properties:
+        revision: { type: integer }
+        publish: { type: boolean }
+        share_school: { type: boolean }
+        share_city: { type: boolean }
+    Saved:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+    MatchingOptions:
+      type: object
+      required: [pools, tags]
+      properties:
+        pools: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+    MatchQuery:
+      type: object
+      additionalProperties: false
+      required: [client_request_id, gap_id, version, pool, tag]
+      properties:
+        client_request_id: { type: string, format: uuid }
+        gap_id: { type: string, format: uuid }
+        version: { type: integer }
+        pool: { type: string }
+        tag: { type: string }
+        school: { type: string }
+        city: { type: string }
+        min_hours: { type: integer, minimum: 0, maximum: 168 }
+        mode: { enum: [either, remote, onsite] }
+    MatchPage:
+      type: object
+      required: [id, created_at, rule_version, expired, items, has_more, next_after]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string }
+        rule_version: { type: integer }
+        expired: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/CandidateCard' } }
+        has_more: { type: boolean }
+        next_after: { type: integer }
+    ContactId:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+    StartContact:
+      type: object
+      additionalProperties: false
+      required: [profile_id, client_request_id, brief, message]
+      properties:
+        profile_id: { type: string, format: uuid }
+        client_request_id: { type: string, format: uuid }
+        brief: { type: string }
+        message: { type: string }
+    ContactAction:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { enum: [reply, exit] }
+        client_request_id: { type: string, format: uuid }
+        message: { type: string }
+    ContactList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/CandidateContact' } }
+    CandidateContact:
+      type: object
+      required: [id, brief, capability, as_owner, read_only, notes, candidate_label]
+      properties:
+        id: { type: string, format: uuid }
+        brief: { type: string }
+        capability: { type: string }
+        as_owner: { type: boolean }
+        candidate_label: { type: string }
+        read_only: { type: boolean }
+        notes: { type: array, items: { $ref: '#/components/schemas/CandidateNote' } }
+    CandidateNote:
+      type: object
+      required: [mine, message, created_at]
+      properties:
+        mine: { type: boolean }
+        message: { type: string }
+        created_at: { type: string }
     ProjectRole:
       type: string
       description: Frozen MVP role set. Admin and guest are out of scope.

@@ -85,7 +85,7 @@ def main() -> int:
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
     api_version = api["info"]["version"]
-    assert api_version == "1.17.0"
+    assert api_version == "1.18.0"
 
     proto = PROTO.read_text(encoding="utf-8")
     proto_version_match = re.search(r"Contract version: (\d+\.\d+\.\d+)", proto)
@@ -122,6 +122,16 @@ def main() -> int:
         for method in item
         if method.lower() in {"get", "post", "put", "patch", "delete"}
     }
+    assert {
+        ("/api/v1/candidate-profiles", "get"),
+        ("/api/v1/candidate-profiles/{profile_id}", "patch"),
+        ("/api/v1/projects/{project_id}/matching-options", "get"),
+        ("/api/v1/projects/{project_id}/matches", "post"),
+        ("/api/v1/projects/{project_id}/matches/{match_id}", "get"),
+        ("/api/v1/projects/{project_id}/matches/{match_id}/contacts", "post"),
+        ("/api/v1/candidate-contacts", "get"),
+        ("/api/v1/candidate-contacts/{contact_id}", "post"),
+    } <= operations
     missing = EXPECTED_PATHS - operations
     assert not missing, f"missing OpenAPI operations: {sorted(missing)}"
     assert "503" in api["paths"]["/api/v1/health"]["get"]["responses"], "health must document 503"

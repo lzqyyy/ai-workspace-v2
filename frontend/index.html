@@ -64,6 +64,7 @@
           <select id="room-visibility"><option value="project">Project 内公开（所有项目成员）</option><option value="invited">仅受邀成员</option></select>
         </label>
         <button id="new-conversation" class="button primary wide" type="button"><span>＋</span> 新建共享对话</button>
+        <button id="candidate-center" class="button ghost wide" type="button">候选档案与沟通</button>
         <button id="room-project-tools" class="button ghost wide" type="button">房间邀请与插件</button>
         <div class="side-label"><span>会话</span><span id="conversation-count">0</span></div>
         <nav id="conversation-list" class="conversation-list" aria-label="会话列表"></nav>
@@ -121,6 +122,14 @@
       </main>
     </section>
   </div>
+
+  <dialog id="candidate-dialog" class="dialog wide-dialog" aria-labelledby="candidate-title">
+    <div class="dialog-content">
+      <div class="dialog-head"><h2 id="candidate-title">找协作者</h2><button type="button" class="icon-button" data-close-dialog="candidate-dialog" aria-label="关闭">×</button></div>
+      <p id="candidate-error" class="form-error" role="alert"></p>
+      <div id="candidate-content" class="settings-list"></div>
+    </div>
+  </dialog>
 
   <dialog id="agent-dialog" class="dialog">
     <form id="agent-form" method="dialog">

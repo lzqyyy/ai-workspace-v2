@@ -41,6 +41,19 @@
 
 保存不可变确认快照，主键为 `(gap_id, version)`。后续匹配结果引用该键，候选沟通另存实际授权展示快照。T2 草稿修订历史不在本表保存。
 
+## 封闭候选池、匹配与定向联系（027）
+
+| 表 | 关键字段 | 说明 |
+|---|---|---|
+| candidate_pool_grants | project_id, pool | 运营逐项目授权，撤销后失效，不转移至其他项目 |
+| candidate_profiles | id, pool, user_id, kind, agent_id, tag, verification, verification_source, evidence, hours, terms, mode, status, share_school, share_city, revision | 受邀责任账号。核验来源不对外。证据为空表示缺失，可用时间为空表示待确认。状态 invited / published / withdrawn / disabled |
+| candidate_matches | project_id, owner_id, gap_id, version, pool, filters, rule_version, created_at, client_request_id, revoked | 发起人私有的规则查询，授权被收回或发起人失权时不可恢复 |
+| candidate_results | match_id, profile_id, revision, position, reasons, shown | 候选修订、理由与排名。已返回的真人和 Agent 联系人受 P6 约束，撤回不清除限制 |
+| candidate_contacts | match_id, profile_id, brief, capability, closed, exited | 首次联系时公开简介和缺口能力快照。只读与退出分别处理 |
+| candidate_notes | contact_id, seq, sender_id, client_request_id, body | 按双方和请求标识去重，与共享消息、Run 及上下文隔离 |
+
+`eligible_candidates` 校验发布、账号、Agent 归属和状态。`candidate_threads` 检查当前项目角色、池授权、退出与只读条件。两个视图仅供 Core 使用。
+
 ## 房间、插件、账号与限流扩展表
 
 | 表 | 关键字段 | 说明 |

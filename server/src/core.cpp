@@ -348,7 +348,7 @@ bool project_role_allows(std::string_view role, std::string_view action)
                action == "project.member.remove" || action == "project.archive" ||
                action == "project.audit.read" || action == "audit.read" || action == "project.intake.update" ||
                action == "capability_gap.create" || action == "capability_gap.update" ||
-               action == "capability_gap.confirm" || action == "room.plugin.configure") {
+               action == "capability_gap.confirm" || action == "candidate.match" || action == "room.plugin.configure") {
         mask = 0b001;
     } else if (action == "project.agent.add" || action == "project.agent.remove" ||
                action == "conversation.create" || action == "message.send" ||
@@ -370,7 +370,7 @@ bool project_action_changes_state(std::string_view action)
            action == "agent.use" || action == "room.write" || action == "room.invitation.accept" ||
            action == "room.plugin.configure" ||
            action == "capability_gap.create" || action == "capability_gap.update" ||
-           action == "capability_gap.confirm";
+           action == "capability_gap.confirm" || action == "candidate.match";
 }
 
 bool room_role_allows(std::string_view role, std::string_view action)
@@ -1079,6 +1079,14 @@ Json CoreService::addProjectMember(const std::string& user_id, const std::string
         require_active_project(s, project_id);
         auto target = s.query("SELECT id::text FROM users WHERE id=$1 AND status='active'", {target_user_id});
         if (target.rows() != 1) throw ServiceError(404, "NOT_FOUND", "user not found");
+        if (s.query("SELECT 1 FROM candidate_results r JOIN candidate_matches m ON m.id=r.match_id "
+                    "JOIN candidate_profiles c ON c.id=r.profile_id WHERE m.project_id=$1 AND c.user_id=$2 "
+                    "AND c.kind<>'resource' AND r.shown LIMIT 1", {project_id,target_user_id}).rows())
+        {
+            s.rollback();
+            audit(s, "user", user_id, "project.member.add", "project", project_id, "denied", request_id);
+            throw ServiceError(409, "CONFLICT", "direct membership is unavailable, use bilateral invitation");
+        }
         auto inserted = s.query(
             "INSERT INTO project_members(project_id,user_id,role,added_by_user_id) VALUES($1,$2,$3,$4) "
             "ON CONFLICT (project_id,user_id) DO NOTHING RETURNING user_id::text",
@@ -1124,6 +1132,7 @@ Json CoreService::updateProjectMember(const std::string& user_id, const std::str
                                   {project_id});
             if (std::stoi(owners.get(0, 0)) <= 1)
                 throw ServiceError(409, "CONFLICT", "cannot downgrade the last project owner");
+            s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND owner_id=$2", {project_id, target_user_id});
         }
         s.query("UPDATE project_members SET role=$1,updated_at=now() WHERE project_id=$2 AND user_id=$3",
                 {role, project_id, target_user_id});
@@ -1169,6 +1178,8 @@ void CoreService::removeProjectMember(const std::string& user_id, const std::str
             {project_id, target_user_id});
         if (active.rows() == 1)
             throw ServiceError(409, "CONFLICT", "member has an active run in this project");
+        if (target.get(0, 0) == "owner")
+            s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND owner_id=$2", {project_id, target_user_id});
         auto removed_agents = s.query(
             "DELETE FROM project_agents pa USING agents a "
             "WHERE pa.project_id=$1 AND pa.agent_id=a.id AND a.owner_id=$2 RETURNING pa.agent_id::text",
@@ -2385,6 +2396,7 @@ std::pair<bool, std::string> CoreService::checkPermission(const std::string& act
     require_uuid(project_id, "project_id");
     require_uuid(resource_id, "resource_id");
     if (action.empty()) return {false, "action is required"};
+    if (action == "candidate.match") return {false, "candidate access requires a scoped REST request"};
     auto s = db_.session();
     PgResult r;
     if (resource_type == "AGENT") {

@@ -22,7 +22,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 
 .button{border:0;border-radius:11px;padding:11px 16px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:750;transition:transform .15s,background .15s,color .15s}.button:hover:not(:disabled){transform:translateY(-1px)}.button:disabled{opacity:.48;cursor:not-allowed}.button.primary{background:var(--accent);color:#fff}.button.primary:hover:not(:disabled){background:var(--accent-strong)}.button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}.button.ghost:hover{background:#f0f4f1}.button.danger{background:#fae8e4;color:var(--danger)}.button.wide{width:100%}.icon-button{width:36px;height:36px;border-radius:10px;background:transparent;border:1px solid transparent;color:var(--muted);font-size:19px}.icon-button:hover{background:#f0f4f1;border-color:var(--line)}
 .form-error{min-height:18px;color:var(--danger);font-size:12px;line-height:1.4}.demo-hint{text-align:center;color:var(--muted);font-size:12px}
 .workspace-view{height:100vh;display:grid;grid-template-columns:290px minmax(0,1fr);background:var(--paper)}
-.sidebar{border-right:1px solid var(--line);background:#eef1eb;padding:20px 16px;display:flex;flex-direction:column;min-height:0}
+.sidebar{overflow-y:auto;border-right:1px solid var(--line);background:#eef1eb;padding:20px 16px;display:flex;flex-direction:column;min-height:0}
 .sidebar-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px}.brand-row{display:flex;gap:10px;align-items:center}.brand-row strong{display:block;font-size:15px}.brand-row span{display:block;color:var(--muted);font-size:11px;margin-top:2px}
 .side-label{margin:24px 5px 9px;display:flex;justify-content:space-between;font-size:10px;letter-spacing:.13em;font-weight:800;color:#84908b}.conversation-list{display:grid;gap:4px;overflow:auto;min-height:0;padding-right:2px}.conversation-item{width:100%;text-align:left;border:0;background:transparent;border-radius:12px;padding:11px 12px;color:#43504c}.conversation-item:hover{background:rgba(255,255,255,.7)}.conversation-item.active{background:var(--surface);box-shadow:0 4px 15px rgba(24,45,39,.07);color:var(--ink)}.conversation-item strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.conversation-item span{display:block;font-size:10px;color:var(--muted);margin-top:5px}.sidebar-bottom{margin-top:auto;padding-top:20px;display:grid;gap:10px}.agent-picker{font-size:10px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}.agent-picker select{text-transform:none;letter-spacing:0;font-size:13px;padding:9px 10px}.user-chip{display:flex;align-items:center;gap:10px;padding:10px 5px 2px}.user-chip>span{width:33px;height:33px;border-radius:50%;display:grid;place-items:center;background:#d8e7e2;color:var(--accent-strong);font-weight:800}.user-chip strong{display:block;font-size:12px}.user-chip small{color:var(--muted);font-size:10px}.main-panel{min-width:0;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--surface)}
 .chat-header{padding:22px clamp(24px,4vw,54px);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:20px;background:rgba(255,254,250,.88);backdrop-filter:blur(12px)}
@@ -56,3 +56,15 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 
 .intake-fields textarea,.intake-fields input{padding:10px;font-size:13px;line-height:1.5;resize:vertical;min-width:0}
 .intake-fields label:last-child{grid-column:1/-1}
 .intake-fields :is(textarea,input):read-only{background:var(--surface);color:var(--ink)}
+#candidate-content{font-size:13px;line-height:1.6;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+#candidate-content .gap-form{padding:14px;gap:12px}
+.candidate-card{display:grid;gap:8px;padding:16px;border:1px solid var(--line);border-radius:14px;background:white}
+.candidate-card small{color:var(--muted)}
+.candidate-card h4{font-size:16px}
+.candidate-card summary{cursor:pointer;font-weight:600}
+.candidate-card details>*{margin-top:8px}
+.candidate-card textarea{width:100%;resize:vertical}
+.candidate-card .candidate-choice{display:flex;align-items:center;gap:8px}
+.candidate-choice input{width:auto}
+.candidate-mine,.candidate-note,.candidate-reasons{white-space:pre-wrap;padding:10px 14px;border-radius:10px;background:#eef3ef}
+.candidate-mine{background:#e4f1fa}

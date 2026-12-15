@@ -52,6 +52,30 @@ Core 启动并完成迁移后，从已有容器执行运维命令。密码经掩
 
 账号使用现有登录入口。项目成员资格由既有入组流程授予，房间管理者可再为项目成员签发房间邀请码。历史 demo 账号仍只供本地验收。
 
+### 封闭试点候选池（Core 迁移 027）
+
+仅在受信任的部署环境执行。先按上一节开通独立账号，取得责任账号 UUID。用真实获准名单逐人核对并定向邀请，不填证件、详细地址、坐标或实时位置。下例中的变量需由运营填入，核验来源是内部名单代号，标签和证据仅填获准公开的信息。每次命令接收一行 UTF-8 JSON，成功返回 id。
+
+```powershell
+function Invoke-CandidateAdmin([hashtable]$Record) {
+    $OutputEncoding = [Text.UTF8Encoding]::new()
+    $Record | ConvertTo-Json -Compress |
+        docker compose --env-file .env -f deploy/docker-compose.yml exec -T core /app/workspace_server --candidate-admin
+}
+Invoke-CandidateAdmin @{action='grant'; project_id=$projectId; pool=$pool}
+Invoke-CandidateAdmin @{
+    action='invite'; pool=$pool; user_id=$accountId; kind='human'; label=$approvedName
+    verification='campus'; verification_source=$rosterCode; tag='React'
+    school=$school; city=$city; evidence=$approvedEvidence; terms=$terms; mode='remote'; hours=8
+}
+```
+
+- 池名与授权项目一致。verification 取 campus 或 community。kind 取 human、agent 或 resource。agent 须附本人有效的 agent_id。resource 须附 contact 联系说明，不能通过资源发起候选沟通。禁止以核验材料代替能力证据。
+- 一张档案对应一个标准能力标签，首批标签由 Core 的 matching-options 返回。mode 取 remote、onsite、either。每周 hours 可省略或填 1–168 的整数。学校、城市、能力证据不提供时省略字段。terms 必填，没有额外约束可明确写“暂无”。
+- 定向邀请只在对应账号的“候选档案与沟通”出现。本人选择授权并同意发布后才可检索。项目 owner 在项目设置中确认缺口并点击“找协作者”。候选沟通可手动刷新，不授予成员权。
+- 停用及收回权限分别执行 `Invoke-CandidateAdmin @{action='disable'; profile_id=$profileId}` 和 `Invoke-CandidateAdmin @{action='revoke'; project_id=$projectId; pool=$pool}`。停用不可由本人解除。撤销后重新授权不会恢复旧匹配和对话。
+- 当前按试点规模每次最多排 200 条，每页 10 条。收件箱显示最近 50 段沟通及各自最近 50 条消息。查询不设固定过期小时数。具体历史清理周期尚未冻结，不自动删除。
+
 ### 反代下登录限流
 
 `TRUSTED_LOGIN_PROXIES` 默认为空，Core 按 TCP 连接来源分配登录额度。使用反代时可填入 Core 直接看到的代理 IP，多个地址用逗号分隔。配置了可信对端后，Core 使用 `X-Forwarded-For` 最后一项的合法 IPv4 或 IPv6 地址。缺失或格式错误时回退到连接来源。

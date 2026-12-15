@@ -11,6 +11,7 @@ v0.3.0 收口统一证据：最终代码 head `424f0b1`，GitHub Actions [477386
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| M2-H07-H08 封闭池与匹配 | CORE（协调契约、WEB、QA） | REVIEW | [交接](handoffs/M2-H07-H08.md) · OpenAPI 1.18.0、迁移 027、候选授权、规则匹配和定向联系。技术回归通过，真实试点待验。 |
 | AC2-01 项目发起 | CORE（协调契约、WEB、QA） | REVIEW | [交接](handoffs/AC2-01.md) · M2-T03/05/07/08，api、db、server、frontend、tests 和配套文档 |
 | PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | DONE | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；active/archived 对照与默认拒绝断言通过；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
 | CI-20261206 专项回归接入 | QA/COORD | DONE | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS |

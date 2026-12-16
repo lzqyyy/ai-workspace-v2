@@ -50,6 +50,10 @@ bash deploy/prod-up.sh                     # 构建并启动，仅 Caddy 暴露 
 
 生产栈会自动禁用 `demo`/`other` 账号、强制 `COOKIE_SECURE=true`、把默认模型 Provider 切到环境变量配置的 OpenAI 兼容服务，并包含 room-plugin 运行器与备份/恢复脚本（`deploy/backup-db.sh`、`deploy/restore-db.sh`）。首次网页开户与 CLI 建号见 A16。
 
+## 一个月试用部署（无域名 / 未备案）
+
+未备案、只有公网 IP 时，用 dev compose + 高位端口 + 安全组白名单即可内部试用，见 `docs/runbook/A17-trial-cloud.md`。dev compose 同样支持 `MODEL_PROVIDER_*`（真实模型）与 `DISABLE_DEMO_ACCOUNTS=true`（关闭演示账号），`APP_ORIGIN` 需写成 `http://<公网IP>:<端口>`。
+
 ## 2H+2A 本地演示
 
 服务启动后生成/复用演示 Project、两个 Agent、共享 Conversation 和四条消息：

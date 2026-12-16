@@ -58,7 +58,7 @@ if ($staged.Count -eq 0) {
 }
 
 $forbiddenPaths = $staged | Where-Object {
-    $_ -match '(^|/)\.env($|\.)' -or
+    ($_ -match '(^|/)\.env($|\.)' -and $_ -notmatch '(^|/)\.env\.example$') -or
     $_ -match '^\.tools/' -or
     $_ -match '^build/' -or
     $_ -match '(^|/)pgdata/' -or

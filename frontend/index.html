@@ -27,17 +27,16 @@
           <div>
             <p class="eyebrow">多人多 Agent 基础平台</p>
             <h2>登录工作台</h2>
-            <p class="muted">使用本地演示账号进入 Project-first 协作界面。</p>
+            <p class="muted">使用账号登录 Project-first 协作工作台。</p>
           </div>
-          <label>用户名<input id="username" name="username" autocomplete="username" value="demo" required></label>
-          <label>密码<input id="password" name="password" type="password" autocomplete="current-password" value="demo1234" minlength="8" required></label>
+          <label>用户名<input id="username" name="username" autocomplete="username" placeholder="用户名" required></label>
+          <label>密码<input id="password" name="password" type="password" autocomplete="current-password" placeholder="密码" minlength="8" required></label>
           <button id="login-button" class="button primary wide" type="submit">进入 Workspace</button>
           <p id="login-error" class="form-error" role="alert"></p>
           <div class="dialog-head-actions">
             <button id="show-account-signup" class="button ghost small" type="button">凭账号邀请码开户</button>
             <button id="show-account-bootstrap" class="button ghost small hidden" type="button">初始化工作台</button>
           </div>
-          <p class="demo-hint">演示账号 <code>demo</code> / <code>demo1234</code> 或 <code>other</code> / <code>demo1234</code></p>
         </form>
       </div>
     </section>

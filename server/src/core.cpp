@@ -542,6 +542,81 @@ Json CoreService::provisionUser(const Json& body)
     return user;
 }
 
+Json CoreService::applyStartupPolicy()
+{
+    Json result = {{"demo_accounts_disabled", 0}, {"demo_accounts_seen", 0},
+                   {"model_provider_configured", false}};
+
+    if (config_.disable_demo_accounts) {
+        auto s = db_.session();
+        s.begin();
+        auto seen = s.query(
+            "SELECT count(*)::int FROM users WHERE username IN ('demo','other')");
+        const int seen_count = std::stoi(seen.get(0, 0));
+        auto disabled = s.query(
+            "UPDATE users SET status='disabled', updated_at=clock_timestamp() "
+            "WHERE username IN ('demo','other') AND status='active' RETURNING id::text");
+        auto revoked = s.query(
+            "UPDATE sessions SET revoked_at=clock_timestamp() WHERE revoked_at IS NULL AND user_id IN "
+            "(SELECT id FROM users WHERE username IN ('demo','other')) RETURNING id::text");
+        const int disabled_count = disabled.rows();
+        if (seen_count > 0) {
+            audit(s, "system", {}, "auth.demo_accounts.ensure_disabled", "user", {}, "success", uuid4(),
+                  {{"demo_accounts_seen", seen_count}, {"newly_disabled", disabled_count},
+                   {"sessions_revoked", revoked.rows()}});
+        }
+        s.commit();
+        result["demo_accounts_disabled"] = disabled_count;
+        result["demo_accounts_seen"] = seen_count;
+    }
+
+    if (!config_.model_provider_type.empty()) {
+        const std::string& type = config_.model_provider_type;
+        if (type != "mock" && type != "openai_compatible")
+            throw std::runtime_error("MODEL_PROVIDER_TYPE must be mock or openai_compatible");
+        if (type == "openai_compatible") {
+            if (config_.model_provider_base_url.empty())
+                throw std::runtime_error("MODEL_PROVIDER_BASE_URL is required for openai_compatible");
+            if (config_.model_provider_base_url.rfind("https://", 0) != 0) {
+                const char* insecure = std::getenv("ALLOW_INSECURE_MODEL_URL");
+                const bool allow_insecure = insecure != nullptr && lower(insecure) == "true";
+                if (!allow_insecure)
+                    throw std::runtime_error("MODEL_PROVIDER_BASE_URL must use https:// (set ALLOW_INSECURE_MODEL_URL=true for local testing only)");
+            }
+            if (config_.model_provider_model.empty())
+                throw std::runtime_error("MODEL_PROVIDER_MODEL is required for openai_compatible");
+        }
+        const std::string name = config_.model_provider_name.empty()
+            ? (type == "mock" ? "Mock Stream" : "Default Model")
+            : config_.model_provider_name;
+        const std::string model = config_.model_provider_model.empty()
+            ? (type == "mock" ? "mock-chat-v1" : std::string{})
+            : config_.model_provider_model;
+        const std::optional<std::string> base_url =
+            (type == "mock" || config_.model_provider_base_url.empty())
+                ? std::nullopt
+                : std::optional<std::string>(config_.model_provider_base_url);
+        auto s = db_.session();
+        s.begin();
+        auto updated = s.query(
+            "UPDATE model_providers SET name=$1, provider_type=$2, base_url=$3, model_name=$4, enabled=true "
+            "WHERE id='00000000-0000-4000-8000-000000000001' RETURNING id::text",
+            {name, type, base_url, model});
+        if (updated.rows() != 1) {
+            s.rollback();
+            throw std::runtime_error("seed model provider row is missing");
+        }
+        audit(s, "system", {}, "model_provider.configure", "model_provider",
+              "00000000-0000-4000-8000-000000000001", "success", uuid4(),
+              {{"provider_type", type}, {"model_name", model}});
+        s.commit();
+        result["model_provider_configured"] = true;
+        result["model_provider_type"] = type;
+        result["model_provider_model"] = model;
+    }
+    return result;
+}
+
 Json CoreService::openAccountSession(PgSession& s, const Json& user)
 {
     const auto token = random_bytes_hex(32);

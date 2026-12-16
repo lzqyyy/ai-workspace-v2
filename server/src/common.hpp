@@ -23,6 +23,12 @@ namespace ws {
 
 using Json = nlohmann::json;
 
+inline std::string lower(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
 struct Config {
     std::string database_url{"host=127.0.0.1 port=5432 dbname=workspace user=workspace password=workspace"};
     int db_pool_size{8};
@@ -42,6 +48,11 @@ struct Config {
     int session_ttl_seconds{604800};
     int review_reminder_age_seconds{300};
     bool cookie_secure{false};
+    bool disable_demo_accounts{false};
+    std::string model_provider_type;
+    std::string model_provider_name;
+    std::string model_provider_base_url;
+    std::string model_provider_model;
 
     static Config load()
     {
@@ -79,6 +90,14 @@ struct Config {
             std::transform(v->begin(), v->end(), v->begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             c.cookie_secure = (*v == "1" || *v == "true" || *v == "yes");
         }
+        if (auto v = env("DISABLE_DEMO_ACCOUNTS")) {
+            auto flag = lower(*v);
+            c.disable_demo_accounts = (flag == "1" || flag == "true" || flag == "yes");
+        }
+        if (auto v = env("MODEL_PROVIDER_TYPE")) c.model_provider_type = lower(*v);
+        if (auto v = env("MODEL_PROVIDER_NAME")) c.model_provider_name = *v;
+        if (auto v = env("MODEL_PROVIDER_BASE_URL")) c.model_provider_base_url = *v;
+        if (auto v = env("MODEL_PROVIDER_MODEL")) c.model_provider_model = *v;
         return c;
     }
 };
@@ -92,12 +111,6 @@ public:
     std::string code;
     bool retryable;
 };
-
-inline std::string lower(std::string value)
-{
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return value;
-}
 
 inline std::string trim(std::string value)
 {

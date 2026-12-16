@@ -23,6 +23,7 @@ public:
     CoreService& operator=(const CoreService&) = delete;
 
     Json provisionUser(const Json& body);
+    Json applyStartupPolicy();
     Json accountBootstrapStatus();
     Json bootstrapAccount(const Json& body, const std::string& request_id);
     Json acceptAccountInvitation(const Json& body, const std::string& request_id);

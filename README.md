@@ -38,6 +38,22 @@ editor: other / demo1234
 
 这些账号只用于本地验收，不得作为生产凭据。
 
+## 公网生产部署
+
+一台云主机 + Docker Compose + Caddy 自动 HTTPS 的方案见 `docs/runbook/A16-production.md`：
+
+```bash
+bash deploy/init-env.sh your.domain.com   # 生成 .env.production（随机密钥）
+nano .env.production                       # 填写 MODEL_PROVIDER_* 与 MODEL_API_KEY
+bash deploy/prod-up.sh                     # 构建并启动，仅 Caddy 暴露 80/443
+```
+
+生产栈会自动禁用 `demo`/`other` 账号、强制 `COOKIE_SECURE=true`、把默认模型 Provider 切到环境变量配置的 OpenAI 兼容服务，并包含 room-plugin 运行器与备份/恢复脚本（`deploy/backup-db.sh`、`deploy/restore-db.sh`）。首次网页开户与 CLI 建号见 A16。
+
+## 一个月试用部署（无域名 / 未备案）
+
+未备案、只有公网 IP 时，用 dev compose + 高位端口 + 安全组白名单即可内部试用，见 `docs/runbook/A17-trial-cloud.md`。dev compose 同样支持 `MODEL_PROVIDER_*`（真实模型）与 `DISABLE_DEMO_ACCOUNTS=true`（关闭演示账号），`APP_ORIGIN` 需写成 `http://<公网IP>:<端口>`。
+
 ## 2H+2A 本地演示
 
 服务启动后生成/复用演示 Project、两个 Agent、共享 Conversation 和四条消息：
@@ -114,4 +130,4 @@ Conversation 和 Run SSE 由 PostgreSQL `LISTEN/NOTIFY` 唤醒。Core 校验权�
 
 - 未实现 Task/Handoff、通用文件管理、共享记忆、第三方插件加载、诊断、匹配、Agreement、Trial 或多 Run 并行。
 - Project 归档为单向软关闭，归档后历史只读；本版没有取消归档。
-- 生产部署仍需 HTTPS 反向代理、账号管理、Worker 扩容与备份策略。
+- 生产部署已提供单机 Compose + Caddy HTTPS 方案；仍缺多 Core 高可用、自动扩缩容、正式管理员后台与 PITR 级备份。

@@ -38,6 +38,12 @@ services:
       ACCOUNT_BOOTSTRAP_KEY: "${ACCOUNT_BOOTSTRAP_KEY:-}"
       REVIEW_REMINDER_AGE_SECONDS: ${REVIEW_REMINDER_AGE_SECONDS:-300}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DISABLE_DEMO_ACCOUNTS: "${DISABLE_DEMO_ACCOUNTS:-false}"
+      MODEL_PROVIDER_TYPE: "${MODEL_PROVIDER_TYPE:-mock}"
+      MODEL_PROVIDER_NAME: "${MODEL_PROVIDER_NAME:-}"
+      MODEL_PROVIDER_BASE_URL: "${MODEL_PROVIDER_BASE_URL:-}"
+      MODEL_PROVIDER_MODEL: "${MODEL_PROVIDER_MODEL:-}"
+      ALLOW_INSECURE_MODEL_URL: "${ALLOW_INSECURE_MODEL_URL:-false}"
     ports:
       - "${HTTP_HOST_PORT:-8080}:8080"
     expose: ["50051"]
@@ -65,7 +71,9 @@ services:
       MOCK_DELAY_MS: ${MOCK_DELAY_MS:-250}
       MODEL_TIMEOUT_MS: ${MODEL_TIMEOUT_MS:-120000}
       HEARTBEAT_INTERVAL_MS: 2000
-      # MODEL_API_KEY: set this here or, preferably, inject it from a secret store.
+      # Provider API key is only injected into the worker, never into core/frontend/git.
+      MODEL_API_KEY: "${MODEL_API_KEY:-}"
+      ALLOW_INSECURE_MODEL_URL: "${ALLOW_INSECURE_MODEL_URL:-false}"
     networks: [internal]
     depends_on:
       core:

@@ -11,6 +11,7 @@ v0.3.0 收口统一证据：最终代码 head `424f0b1`，GitHub Actions [477386
 
 | 任务 | 主责 | 状态 | 交付/证据 |
 |---|---|---|---|
+| TRIAL-CLOUD-20261216 无备案公网试用部署支持 | QA | DONE | dev compose 支持模型 Provider 环境变量与 `DISABLE_DEMO_ACCOUNTS`；新增 `docs/runbook/A17-trial-cloud.md`；本地临时栈验证 bootstrap/禁用演示账号/发消息回复 PASS；见 [交接](handoffs/TRIAL-CLOUD-20261216-trial-deployment-support.md) |
 | PERM-20261206 CheckPermission 归档 Project 状态门禁 | CORE/QA | DONE | `room.write`、`room.invitation.accept`、`run.start`、`room.plugin.configure` 已纳入 archived 状态门禁；active/archived 对照与默认拒绝断言通过；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS；见 [交接](handoffs/PERM-20261206-check-permission-archived-room.md) |
 | CI-20261206 专项回归接入 | QA/COORD | DONE | `tests/room_chat.py`、`room_roles.py`、`web_account_invitations.py`、`request_limits.py`、`login_proxy.py`、`room_agent_tools.py`、`room_plugins.py`、`document_review.py`、`event_notifications_guard.py` 已由 `scripts/test-specialty.ps1 -Docker` 串行接入；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS |
 | DOC-20261206 契约版本与当前事实对齐 | COORD | DONE | OpenAPI 1.16.0 / Proto 1.5.0 / SSE V1.2.0 与代码、事件和迁移索引一致；最终代码 head `424f0b1` 的 GitHub CI 47738684800 PASS；[交接](handoffs/DOC-20261206-contract-version-alignment.md) |

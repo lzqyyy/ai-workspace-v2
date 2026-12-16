@@ -1,0 +1,191 @@
+# Production stack for AI Workspace V2.0 (single host, Docker Compose + Caddy HTTPS).
+# Usage (from repository root):
+#   bash deploy/init-env.sh your.domain.com
+#   docker compose --env-file .env.production -f deploy/docker-compose.production.yml up -d --build
+# Only Caddy publishes ports (80/443 by default); Postgres, Core and Worker stay on internal networks.
+name: ai-workspace-v2-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-workspace}
+      POSTGRES_USER: ${POSTGRES_USER:-workspace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - workspace_pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  core:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    environment:
+      DATABASE_URL: host=postgres port=5432 dbname=${POSTGRES_DB:-workspace} user=${POSTGRES_USER:-workspace} password=${POSTGRES_PASSWORD} connect_timeout=${DB_CONNECT_TIMEOUT_SECONDS:-5}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-8}
+      DB_ACQUIRE_TIMEOUT_MS: ${DB_ACQUIRE_TIMEOUT_MS:-5000}
+      DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+      DB_IDLE_VALIDATE_SECONDS: ${DB_IDLE_VALIDATE_SECONDS:-30}
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: 8080
+      GRPC_HOST: 0.0.0.0
+      GRPC_PORT: 50051
+      GRPC_WORKER_TOKEN: ${GRPC_WORKER_TOKEN:?GRPC_WORKER_TOKEN is required}
+      FRONTEND_DIR: /app/frontend
+      MIGRATIONS_DIR: /app/migrations
+      ROOM_DEPLOYED_PLUGINS_DIR: /app/deployed-room-plugins
+      APP_ORIGIN: "${APP_ORIGIN:?APP_ORIGIN is required}"
+      TRUSTED_LOGIN_PROXIES: "${TRUSTED_LOGIN_PROXIES:-172.28.0.2}"
+      ACCOUNT_BOOTSTRAP_KEY: "${ACCOUNT_BOOTSTRAP_KEY:-}"
+      REVIEW_REMINDER_AGE_SECONDS: ${REVIEW_REMINDER_AGE_SECONDS:-300}
+      COOKIE_SECURE: "true"
+      DISABLE_DEMO_ACCOUNTS: "${DISABLE_DEMO_ACCOUNTS:-true}"
+      MODEL_PROVIDER_TYPE: "${MODEL_PROVIDER_TYPE:-mock}"
+      MODEL_PROVIDER_NAME: "${MODEL_PROVIDER_NAME:-}"
+      MODEL_PROVIDER_BASE_URL: "${MODEL_PROVIDER_BASE_URL:-}"
+      MODEL_PROVIDER_MODEL: "${MODEL_PROVIDER_MODEL:-}"
+      ALLOW_INSECURE_MODEL_URL: "${ALLOW_INSECURE_MODEL_URL:-false}"
+    expose: ["8080", "50051"]
+    networks:
+      internal:
+      edge:
+        ipv4_address: 172.28.0.3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      room-plugin-ipc-init:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs: ["/tmp", "/app/uploads:uid=10001,gid=10001,mode=0770"]
+    volumes:
+      - type: bind
+        source: ${ROOM_PLUGINS_HOST_DIR:-./room-plugin-examples}
+        target: /app/deployed-room-plugins
+        read_only: true
+      - type: volume
+        source: room_plugin_ipc
+        target: /run/room-plugin-ipc
+        read_only: true
+        volume:
+          nocopy: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: worker/Dockerfile
+    environment:
+      GRPC_ADDR: core:50051
+      GRPC_WORKER_TOKEN: ${GRPC_WORKER_TOKEN:?GRPC_WORKER_TOKEN is required}
+      WORKER_ID: ${WORKER_ID:-worker-1}
+      MOCK_DELAY_MS: ${MOCK_DELAY_MS:-250}
+      MODEL_TIMEOUT_MS: ${MODEL_TIMEOUT_MS:-120000}
+      HEARTBEAT_INTERVAL_MS: 2000
+      # Provider API key is only injected into the worker, never into core/frontend/git.
+      MODEL_API_KEY: "${MODEL_API_KEY:-}"
+      ALLOW_INSECURE_MODEL_URL: "${ALLOW_INSECURE_MODEL_URL:-false}"
+    networks: [internal]
+    depends_on:
+      core:
+        condition: service_healthy
+    read_only: true
+    tmpfs: ["/tmp"]
+    restart: unless-stopped
+
+  room-plugin-ipc-init:
+    build:
+      context: .
+      dockerfile: room-plugin-runner.Dockerfile
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        echo "room-plugin-ipc-init before: $$(stat -c '%u:%g %a' /run/room-plugin-ipc)"
+        chmod 0700 /run/room-plugin-ipc
+        chown 10001:10001 /run/room-plugin-ipc
+        echo "room-plugin-ipc-init after: $$(stat -c '%u:%g %a' /run/room-plugin-ipc)"
+        test "$$(stat -c '%u:%g %a' /run/room-plugin-ipc)" = "10001:10001 700"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    volumes:
+      - type: volume
+        source: room_plugin_ipc
+        target: /run/room-plugin-ipc
+        volume:
+          nocopy: true
+
+  room-plugin-runner:
+    build:
+      context: .
+      dockerfile: room-plugin-runner.Dockerfile
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=16m,mode=1777,nosuid,nodev,noexec"]
+    mem_limit: 128m
+    pids_limit: 16
+    cpus: 0.5
+    restart: unless-stopped
+    depends_on:
+      room-plugin-ipc-init:
+        condition: service_completed_successfully
+    volumes:
+      - type: bind
+        source: ${ROOM_PLUGINS_HOST_DIR:-./room-plugin-examples}
+        target: /plugins
+        read_only: true
+      - type: volume
+        source: room_plugin_ipc
+        target: /run/room-plugin-ipc
+
+  caddy:
+    image: caddy:2.8-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    ports:
+      - "${PROD_HTTP_PORT:-80}:80"
+      - "${PROD_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: 172.28.0.2
+    depends_on:
+      core:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  internal:
+    driver: bridge
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  workspace_pgdata:
+  room_plugin_ipc:
+  caddy_data:
+  caddy_config:

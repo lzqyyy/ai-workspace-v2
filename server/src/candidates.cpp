@@ -50,9 +50,12 @@ void conflict(bool failed)
     if (failed) throw ServiceError(409,"CONFLICT","candidate state changed or request conflicts");
 }
 
-void closeContacts(PgSession& s, const std::string& profile)
+void closeContacts(PgSession& s, const std::string& profile, bool withdrawn)
 {
-    s.query("UPDATE candidate_contacts SET closed=true WHERE profile_id=$1 AND NOT closed",{profile});
+    s.query("UPDATE candidate_contacts SET closed=true, "
+            "read_until=CASE WHEN $2::boolean THEN statement_timestamp()+interval '720 hours' END "
+            "WHERE profile_id=$1 AND read_until IS NULL AND NOT exited",{profile,withdrawn?"true":"false"});
+    s.query("SELECT notify_candidate_inbox(ARRAY(SELECT id FROM candidate_threads WHERE profile_id=$1))",{profile});
 }
 
 void active(PgSession& s, const std::string& project)
@@ -60,6 +63,13 @@ void active(PgSession& s, const std::string& project)
     conflict(!s.query("SELECT 1 FROM projects WHERE id=$1 AND status='active' FOR UPDATE",{project}).rows());
 }
 } // namespace
+
+void CoreService::revokeCandidateMatches(PgSession& s, const std::string& project, const std::string& owner)
+{
+    s.query("SELECT notify_candidate_inbox(ARRAY(SELECT id FROM candidate_threads WHERE project_id=$1 AND owner_id=$2))",
+            {project,owner});
+    s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND owner_id=$2",{project,owner});
+}
 
 Json CoreService::candidateAdmin(const Json& body)
 {
@@ -76,6 +86,7 @@ Json CoreService::candidateAdmin(const Json& body)
         if (action=="grant") {
             s.query("INSERT INTO candidate_pool_grants(project_id,pool) VALUES($1,$2) ON CONFLICT DO NOTHING",{id,pool});
         } else {
+            s.query("SELECT notify_candidate_inbox(ARRAY(SELECT id FROM candidate_threads WHERE project_id=$1 AND pool=$2))",{id,pool});
             s.query("DELETE FROM candidate_pool_grants WHERE project_id=$1 AND pool=$2",{id,pool});
             s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND pool=$2",{id,pool});
         }
@@ -84,7 +95,7 @@ Json CoreService::candidateAdmin(const Json& body)
         id = json_string(body,"profile_id");
         require_uuid(id,"profile_id");
         conflict(!s.query("UPDATE candidate_profiles SET status='disabled',revision=revision+1 WHERE id=$1 RETURNING id",{id}).rows());
-        closeContacts(s,id);
+        closeContacts(s,id,false);
     } else {
         check(action=="invite","action");
         require_allowed_fields(body,{"action","pool","user_id","kind","agent_id","label","tag","evidence","hours",
@@ -148,7 +159,7 @@ Json CoreService::candidateConsent(const std::string& user, const std::string& p
         audit(s,"user",user,"candidate.consent","candidate",profile,"denied",rid);
         conflict(true);
     }
-    if (!publish) closeContacts(s,profile);
+    if (!publish) closeContacts(s,profile,true);
     audit(s,"user",user,publish?"candidate.publish":"candidate.withdraw","candidate",profile,"success",rid);
     s.commit();
     return {{"ok",true}};
@@ -224,7 +235,9 @@ namespace {
 PgResult currentMatch(PgSession& s, const std::string& user, const std::string& project, const std::string& match)
 {
     return s.query(R"SQL(
-        SELECT m.created_at,m.rule_version,m.version=g.confirmed_version,v.capability
+        SELECT m.created_at,m.rule_version,m.version=g.confirmed_version,v.capability,
+               jsonb_strip_nulls(jsonb_build_object('related_deliverable',v.related_deliverable,
+                   'timeframe',v.timeframe,'priority',v.priority,'acceptance_criteria',v.acceptance_criteria))
         FROM candidate_matches m JOIN candidate_pool_grants a ON a.project_id=m.project_id AND a.pool=m.pool
         JOIN capability_gaps g ON g.id=m.gap_id AND g.project_id=m.project_id
         JOIN capability_gap_versions v ON v.gap_id=g.id AND v.version=m.version
@@ -232,7 +245,7 @@ PgResult currentMatch(PgSession& s, const std::string& user, const std::string& 
     )SQL",{project,user,match});
 }
 
-void note(PgSession& s, const std::string& contact, const std::string& user, const std::string& key, const std::string& message)
+bool note(PgSession& s, const std::string& contact, const std::string& user, const std::string& key, const std::string& message)
 {
     auto added=s.query(R"SQL(
         INSERT INTO candidate_notes(contact_id,sender_id,client_request_id,body) VALUES($1,$2,$3,$4)
@@ -241,6 +254,8 @@ void note(PgSession& s, const std::string& contact, const std::string& user, con
     if (!added.rows())
         conflict(!s.query("SELECT 1 FROM candidate_notes WHERE contact_id=$1 AND sender_id=$2 AND client_request_id=$3 AND body=$4",
                           {contact,user,key,message}).rows());
+    if (added.rows()) s.query("SELECT notify_candidate_inbox(ARRAY[$1::uuid])",{contact});
+    return added.rows()!=0;
 }
 } // namespace
 
@@ -267,6 +282,7 @@ Json CoreService::matchPage(const std::string& user, const std::string& project,
                 'id',c.id,'kind',c.kind,'label',c.label,'tag',c.tag,'mode',c.mode,'terms',c.terms,
                 'evidence',c.evidence,'verification',c.verification,'position',r.position,'reasons',r.reasons,
                 'school',CASE WHEN c.share_school THEN c.school END,'city',CASE WHEN c.share_city THEN c.city END,
+                'contact_id',(SELECT id FROM candidate_threads WHERE match_id=r.match_id AND profile_id=c.id),
                 'contact',NULLIF(c.contact,''))) || jsonb_build_object('hours',c.hours)
             FROM candidate_results r JOIN eligible_candidates c ON c.id=r.profile_id AND c.revision=r.revision
             WHERE r.match_id=$1 AND r.position>$2
@@ -299,7 +315,7 @@ Json CoreService::matchPage(const std::string& user, const std::string& project,
 Json CoreService::startContact(const std::string& user, const std::string& project, const std::string& match,
                                const Json& body, const std::string& rid)
 {
-    require_allowed_fields(body,{"profile_id","client_request_id","brief","message"});
+    require_allowed_fields(body,{"profile_id","client_request_id","brief","message","share_fields"});
     auto profile=json_string(body,"profile_id"), key=json_string(body,"client_request_id");
     require_uuid(project,"project_id");
     require_uuid(match,"match_id");
@@ -317,6 +333,16 @@ Json CoreService::startContact(const std::string& user, const std::string& proje
         throw ServiceError(403,"FORBIDDEN","match is not accessible");
     }
     conflict(run.get(0,2)!="t");
+    const auto fields=body.contains("share_fields") ? body["share_fields"] : Json::array();
+    check(fields.is_array() && fields.size()<=4,"share_fields");
+    const auto confirmed=Json::parse(run.get(0,4));
+    auto snapshot=Json::object();
+    for (const auto& name:fields) {
+        check(name.is_string(),"share_fields");
+        auto key=name.get<std::string>();
+        check(confirmed.contains(key) && !snapshot.contains(key),"share_fields");
+        snapshot[key]=confirmed[key];
+    }
     auto target=s.query(R"SQL(
         SELECT c.id FROM candidate_results r JOIN eligible_candidates c ON c.id=r.profile_id AND c.revision=r.revision
         WHERE r.match_id=$1 AND c.id=$2 AND r.shown AND c.kind<>'resource'
@@ -325,12 +351,14 @@ Json CoreService::startContact(const std::string& user, const std::string& proje
     )SQL",{match,profile,project});
     conflict(!target.rows());
     auto id=uuid4();
-    auto created=s.query("INSERT INTO candidate_contacts(id,match_id,profile_id,brief,capability) VALUES($1,$2,$3,$4,$5) "
-                         "ON CONFLICT DO NOTHING RETURNING id",{id,match,profile,brief,run.get(0,3)});
+    auto created=s.query("INSERT INTO candidate_contacts(id,match_id,profile_id,brief,capability,gap_snapshot) VALUES($1,$2,$3,$4,$5,$6::jsonb) "
+                         "ON CONFLICT DO NOTHING RETURNING id",{id,match,profile,brief,run.get(0,3),snapshot.dump()});
     if (!created.rows()) {
         auto existing=s.query("SELECT t.id FROM candidate_threads t JOIN candidate_notes n ON n.contact_id=t.id "
                               "WHERE t.match_id=$1 AND t.profile_id=$2 AND t.brief=$3 AND NOT t.read_only "
-                              "AND n.client_request_id=$4 AND n.sender_id=$5",{match,profile,brief,key,user});
+                              "AND n.client_request_id=$4 AND n.sender_id=$5 AND t.gap_snapshot=$6::jsonb "
+                              "AND n.seq=(SELECT min(seq) FROM candidate_notes WHERE contact_id=t.id)",
+                              {match,profile,brief,key,user,snapshot.dump()});
         conflict(!existing.rows());
         id=existing.get(0,0);
     }
@@ -340,20 +368,58 @@ Json CoreService::startContact(const std::string& user, const std::string& proje
     return {{"id",id}};
 }
 
-Json CoreService::candidateContacts(const std::string& user, const std::string&)
+Json CoreService::candidateEvents(const std::string& user, long long cursor)
 {
-    return items(db_.session().query(R"SQL(
+    auto row=db_.session().query("SELECT revision FROM candidate_inbox_revisions WHERE user_id=$1",{user});
+    long long revision=row.rows()?std::stoll(row.get(0,0)):0;
+    Json events=Json::array();
+    if (cursor!=revision) events.push_back({{"seq",revision},{"type","candidate.inbox.changed"}});
+    return {{"cursor",revision},{"items",events}};
+}
+
+Json CoreService::candidateContacts(const std::string& user, const std::string& contact, long long before,
+                                    bool summary, const std::string& rid)
+{
+    if (!contact.empty()) require_uuid(contact,"contact_id");
+    const int limit=summary?1:50;
+    auto s=db_.session();
+    auto rows=s.query(R"SQL(
+        WITH page AS (
+            SELECT t.*,c.label,last_note.seq AS latest
+            FROM candidate_threads t JOIN candidate_profiles c ON c.id=t.profile_id
+            CROSS JOIN LATERAL (SELECT seq FROM candidate_notes WHERE contact_id=t.id ORDER BY seq DESC LIMIT 1) last_note
+            WHERE $1 IN (t.owner_id,t.user_id)
+              AND CASE WHEN $2::text='' THEN ($3::bigint=0 OR last_note.seq<$3)
+                       ELSE t.id=NULLIF($2,'')::uuid END
+            ORDER BY latest DESC LIMIT 51
+        )
         SELECT jsonb_build_object('id',t.id,'as_owner',t.owner_id=$1,'brief',t.brief,'capability',t.capability,
-            'candidate_label',CASE WHEN NOT t.read_only THEN c.label ELSE '' END,
-            'read_only',t.read_only,'notes',notes.list)
-        FROM candidate_threads t JOIN candidate_profiles c ON c.id=t.profile_id CROSS JOIN LATERAL (
-            SELECT max(seq) AS latest,jsonb_agg(jsonb_build_object('mine',sender_id=$1,'message',body,
-                'created_at',created_at) ORDER BY seq) AS list FROM (
-                SELECT * FROM candidate_notes WHERE contact_id=t.id ORDER BY seq DESC LIMIT 50
+            'gap_snapshot',t.gap_snapshot,'ended',t.ended,'candidate_label',CASE WHEN NOT t.read_only THEN t.label ELSE '' END,
+            'read_only',t.read_only,'notes',notes.list,'has_more',notes.more,'next_before',notes.oldest)
+            || jsonb_strip_nulls(jsonb_build_object('read_until',t.read_until)),t.latest
+        FROM page t CROSS JOIN LATERAL (
+            SELECT COALESCE(jsonb_agg(jsonb_build_object('seq',seq,'mine',sender_id=$1,'message',body,
+                'created_at',created_at) ORDER BY seq) FILTER (WHERE rn<=$4::int),'[]') AS list,
+                count(*)>$4 AS more,COALESCE(min(seq) FILTER (WHERE rn<=$4),0) AS oldest FROM (
+                SELECT *,row_number() OVER (ORDER BY seq DESC) rn FROM candidate_notes
+                WHERE contact_id=t.id AND ($2='' OR $3=0 OR seq<$3) ORDER BY seq DESC LIMIT $4::int+1
             ) recent
-        ) notes
-        WHERE $1 IN (t.owner_id,t.user_id) ORDER BY notes.latest DESC LIMIT 50
-    )SQL",{user}));
+        ) notes ORDER BY t.latest DESC
+    )SQL",{user,contact,std::to_string(before),std::to_string(limit)});
+    if (!contact.empty()) {
+        if (!rows.rows()) {
+            audit(s,"user",user,"candidate.denied","candidate_contact",contact,"denied",rid);
+            throw ServiceError(403,"FORBIDDEN","contact is not accessible");
+        }
+        return Json::parse(rows.get(0,0));
+    }
+    Json list=Json::array();
+    long long next=0;
+    for (int i=0;i<rows.rows() && i<50;++i) {
+        list.push_back(Json::parse(rows.get(i,0)));
+        next=std::stoll(rows.get(i,1));
+    }
+    return {{"items",list},{"has_more",rows.rows()>50},{"next_before",next}};
 }
 
 Json CoreService::contactAction(const std::string& user, const std::string& contact, const Json& body, const std::string& rid)
@@ -361,7 +427,7 @@ Json CoreService::contactAction(const std::string& user, const std::string& cont
     require_uuid(contact,"contact_id");
     require_allowed_fields(body,{"action","client_request_id","message"});
     auto action=field(body,"action",10);
-    check(action=="reply" || action=="exit","action");
+    check(action=="reply" || action=="end" || action=="exit","action");
     auto s=db_.session();
     s.begin();
     auto scope=s.query("SELECT project_id,profile_id FROM candidate_threads WHERE id=$1 AND $2 IN(owner_id,user_id)",{contact,user});
@@ -373,15 +439,24 @@ Json CoreService::contactAction(const std::string& user, const std::string& cont
     if (!scope.rows()) denied();
     s.query("SELECT id FROM projects WHERE id=$1 FOR UPDATE",{scope.get(0,0)});
     s.query("SELECT id FROM candidate_profiles WHERE id=$1 FOR SHARE",{scope.get(0,1)});
-    auto row=s.query("SELECT read_only FROM candidate_threads WHERE id=$1 AND $2 IN(owner_id,user_id)",{contact,user});
+    auto row=s.query("SELECT read_only,ended FROM candidate_threads WHERE id=$1 AND $2 IN(owner_id,user_id)",{contact,user});
     if (!row.rows()) denied();
     if (action=="exit") {
+        s.query("SELECT notify_candidate_inbox(ARRAY[$1::uuid])",{contact});
         s.query("UPDATE candidate_contacts SET exited=true WHERE id=$1",{contact});
+    } else if (action=="end") {
+        if (row.get(0,1)=="t") { s.commit(); return {{"ok",true}}; }
+        conflict(row.get(0,0)=="t");
+        s.query("UPDATE candidate_contacts SET closed=true,ended=true WHERE id=$1",{contact});
+        s.query("SELECT notify_candidate_inbox(ARRAY[$1::uuid])",{contact});
     } else {
         conflict(row.get(0,0)=="t");
         auto key=json_string(body,"client_request_id");
         require_uuid(key,"client_request_id");
-        note(s,contact,user,key,field(body,"message",2000));
+        if (!note(s,contact,user,key,field(body,"message",2000))) {
+            s.commit();
+            return {{"ok",true}};
+        }
     }
     audit(s,"user",user,"candidate."+action,"candidate_contact",contact,"success",rid);
     s.commit();

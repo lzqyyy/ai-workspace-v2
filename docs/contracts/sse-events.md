@@ -1,4 +1,4 @@
-# SSE 事件契约 V1.2.0
+# SSE 事件契约 V1.3.0
 
 - 状态：FROZEN
 - 所有者：COORD
@@ -191,3 +191,8 @@ Core 在房间协作区写操作、兑换房间码、Agent 创建提案或 Proje
 - 两条流在每次读取前复验原登录会话。注销、过期、吊销或账号停用会关闭已建立的流。使用失效会话重新连接返回 `401 AUTH_REQUIRED`。
 - Conversation 事件由 C++ Core 唯一写入；Worker 不直接写 PostgreSQL。
 - 本事件流不改变单 active Run、Run 状态机、Run SSE envelope、端口或 C++/Go/PostgreSQL 架构边界。
+
+## 7. 候选收件箱
+
+`GET /api/v1/candidate-inbox/events?request_id=...` 使用当前登录账号，沿用连接上限、心跳和登录复验。事件 `candidate.inbox.changed` 的 id 为该账号修订号，数据示例 `{"type":"candidate.inbox.changed","seq":3}`。不含会话标识、项目、消息或参与者。只允许本人订阅自己的变化提示。
+`Last-Event-ID` 优先于 `after`，缺省从当前修订开始。重连游标与当前值不同时合并为最新一次通知。客户端在建连、重连和收到更新时重读经授权的列表与当前详情，无需对全局消息编号做连续性判断。撤权后清除对应显示。与正式会话及 Run 的事件空间隔离。

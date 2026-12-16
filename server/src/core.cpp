@@ -973,6 +973,7 @@ Json CoreService::archiveProject(const std::string& user_id, const std::string& 
         if (active.rows() == 1)
             throw ServiceError(409, "CONFLICT", "project has an active run");
         s.query("UPDATE projects SET status='archived',updated_at=now() WHERE id=$1", {project_id});
+        s.query("SELECT notify_candidate_inbox(ARRAY(SELECT id FROM candidate_threads WHERE project_id=$1))", {project_id});
         audit(s, "user", user_id, "project.archive", "project", project_id, "success", request_id);
         auto project = s.query(std::string("SELECT ") + kProjectColumns + " FROM projects p WHERE p.id=$1",
                                {project_id});
@@ -1132,7 +1133,7 @@ Json CoreService::updateProjectMember(const std::string& user_id, const std::str
                                   {project_id});
             if (std::stoi(owners.get(0, 0)) <= 1)
                 throw ServiceError(409, "CONFLICT", "cannot downgrade the last project owner");
-            s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND owner_id=$2", {project_id, target_user_id});
+            revokeCandidateMatches(s, project_id, target_user_id);
         }
         s.query("UPDATE project_members SET role=$1,updated_at=now() WHERE project_id=$2 AND user_id=$3",
                 {role, project_id, target_user_id});
@@ -1179,7 +1180,7 @@ void CoreService::removeProjectMember(const std::string& user_id, const std::str
         if (active.rows() == 1)
             throw ServiceError(409, "CONFLICT", "member has an active run in this project");
         if (target.get(0, 0) == "owner")
-            s.query("UPDATE candidate_matches SET revoked=true WHERE project_id=$1 AND owner_id=$2", {project_id, target_user_id});
+            revokeCandidateMatches(s, project_id, target_user_id);
         auto removed_agents = s.query(
             "DELETE FROM project_agents pa USING agents a "
             "WHERE pa.project_id=$1 AND pa.agent_id=a.id AND a.owner_id=$2 RETURNING pa.agent_id::text",

@@ -68,3 +68,20 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 
 .candidate-choice input{width:auto}
 .candidate-mine,.candidate-note,.candidate-reasons{white-space:pre-wrap;padding:10px 14px;border-radius:10px;background:#eef3ef}
 .candidate-mine{background:#e4f1fa}
+
+.contact-tools{display:flex;align-items:center;justify-content:space-between}
+.contact-layout,.contact-list,.contact-history{display:grid;gap:10px;align-content:start;min-width:0}
+.contact-layout.has-detail{grid-template-columns:minmax(145px,32%) minmax(0,1fr);align-items:start}
+.contact-list{max-height:52vh;overflow:auto}
+.contact-link{display:grid;text-align:left;gap:4px;min-width:0;padding:12px;background:white;border:1px solid var(--line);border-radius:12px;color:var(--ink)}
+.contact-link[aria-current=true]{background:#e4f1fa;border-color:var(--accent)}
+.contact-link small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.contact-layout:not(.has-detail) .contact-detail,.has-detail .contact-detail>button:first-child{display:none}
+.contact-detail{min-width:0;grid-template-columns:minmax(0,1fr);white-space:pre-wrap}
+.contact-history{max-height:32vh;overflow:auto;overflow-anchor:none}
+.contact-history p{margin:0}
+@media(max-width:680px){
+  .contact-layout.has-detail{grid-template-columns:minmax(0,1fr)}
+  .has-detail .contact-list{display:none}
+  .has-detail .contact-detail>button:first-child{display:block;justify-self:start}
+}

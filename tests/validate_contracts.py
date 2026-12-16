@@ -85,7 +85,7 @@ def main() -> int:
     api = yaml.safe_load(source)
     assert api["openapi"] == "3.1.0"
     api_version = api["info"]["version"]
-    assert api_version == "1.18.0"
+    assert api_version == "1.19.0"
 
     proto = PROTO.read_text(encoding="utf-8")
     proto_version_match = re.search(r"Contract version: (\d+\.\d+\.\d+)", proto)
@@ -97,7 +97,7 @@ def main() -> int:
     sse_version_match = re.search(r"(V\d+\.\d+\.\d+)\s*$", sse.splitlines()[0])
     assert sse_version_match, "SSE contract version heading is missing"
     sse_version = sse_version_match.group(1)
-    assert sse_version == "V1.2.0"
+    assert sse_version == "V1.3.0"
 
     contracts_index = CONTRACTS_INDEX.read_text(encoding="utf-8")
     index_version_match = re.search(
@@ -130,6 +130,8 @@ def main() -> int:
         ("/api/v1/projects/{project_id}/matches/{match_id}", "get"),
         ("/api/v1/projects/{project_id}/matches/{match_id}/contacts", "post"),
         ("/api/v1/candidate-contacts", "get"),
+        ("/api/v1/candidate-inbox/events", "get"),
+        ("/api/v1/candidate-contacts/{contact_id}", "get"),
         ("/api/v1/candidate-contacts/{contact_id}", "post"),
     } <= operations
     missing = EXPECTED_PATHS - operations

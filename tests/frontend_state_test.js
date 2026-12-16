@@ -517,5 +517,56 @@ context.__originalSelectConversation = vm.runInContext('selectConversation', con
   await context.refreshProjectData();
   assert.strictEqual(vm.runInContext('state.conversations[0].id', context), 'room-still-visible');
 
-  console.log(JSON.stringify({status:'PASS', role_permissions:true, target_agent_payload:true, project_conversation_route:true, store_reducer:true, retry_dedupe:true, retry_target_agent:true, refresh_restore:true, shared_run_discovery:true, conversation_sse:true, conversation_event_real_agent:true, conversation_event_dedupe:true, run_gap_snapshot:true, conversation_gap_snapshot:true, background_run_isolation:true, background_polling:true, message_pagination:true, incremental_polling:true, idle_poll_no_rerender:true, unchanged_snapshot_no_rerender:true, retry_snapshot_fallback:true, out_of_order_history:true, sse_reconnect:true, sse_dedupe:true, mobile_sidebar_close:true,audit_owner_ui:true,archive_owner_ui:true,archived_readonly_ui:true}));
+  // No Project membership is needed for an account's own contact.
+  function track(node) {
+    node.children = [];
+    node.append = (...items) => { node.children.push(...items); node.lastChild = items.at(-1); };
+    node.replaceChildren = (...items) => { node.children = items; };
+    node.setAttribute = () => {};
+    return node;
+  }
+  const panel = track(document.getElementById('candidate-content'));
+  const dialog = document.getElementById('candidate-dialog');
+  dialog.showModal = () => { dialog.open = true; };
+  document.createElement = tag => track(element(tag));
+  const flatten = node => [node, ...node.children.flatMap(flatten)];
+  const input = () => flatten(panel).find(node => node.id === 'textarea');
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  context.sessionStorage = localStorage;
+  let notify, revoked = false;
+  context.EventSource = class {
+    constructor(url) { assert.ok(url.startsWith('/api/v1/candidate-inbox/events?')); }
+    addEventListener(type, callback) { if (type === 'candidate.inbox.changed') notify = callback; }
+    close() {}
+  };
+  const contact = {id:'thread', brief:'Intro', capability:'UI', gap_snapshot:{}, notes:[]};
+  context.api = async path => {
+    if (path.endsWith('/thread')) {
+      if (revoked) throw {status:403};
+      return contact;
+    }
+    return {items:revoked || path.endsWith('profiles') ? [] : [contact]};
+  };
+  vm.runInContext("state.user = {id:'external'}; state.project = null; showCandidateCenter('thread')",context);
+  await settle();
+  const draft = input();
+  draft.value = 'keep my draft';
+  contact.notes = [{seq:7, message:'new reply', created_at:'2026-12-16T00:00:00Z'}];
+  notify({lastEventId:'2'});
+  await settle();
+  assert.strictEqual(input(), draft);
+  assert.strictEqual(input().value, 'keep my draft');
+  assert.ok(flatten(panel).some(node => node.textContent?.includes('new reply')));
+  contact.read_only = contact.ended = true;
+  notify({lastEventId:'3'});
+  await settle();
+  assert.strictEqual(input(), undefined);
+  revoked = true;
+  notify({lastEventId:'4'});
+  await settle();
+  assert.ok(!flatten(panel).some(node => node.textContent?.includes('new reply')));
+  assert.strictEqual(localStorage.getItem('workspace.contact.external'), null);
+  vm.runInContext('stopCandidateUpdates()',context);
+
+  console.log(JSON.stringify({status:'PASS', candidate_inbox:true, role_permissions:true, target_agent_payload:true, project_conversation_route:true, store_reducer:true, retry_dedupe:true, retry_target_agent:true, refresh_restore:true, shared_run_discovery:true, conversation_sse:true, conversation_event_real_agent:true, conversation_event_dedupe:true, run_gap_snapshot:true, conversation_gap_snapshot:true, background_run_isolation:true, background_polling:true, message_pagination:true, incremental_polling:true, idle_poll_no_rerender:true, unchanged_snapshot_no_rerender:true, retry_snapshot_fallback:true, out_of_order_history:true, sse_reconnect:true, sse_dedupe:true, mobile_sidebar_close:true,audit_owner_ui:true,archive_owner_ui:true,archived_readonly_ui:true}));
 })().catch((error) => { console.error(error); process.exitCode = 1; });

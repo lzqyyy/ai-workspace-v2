@@ -511,18 +511,21 @@ void Api::registerRoutes()
 
     app.registerHandler("/api/v1/candidate-contacts", [this](const HttpRequestPtr& req,
         std::function<void(const HttpResponsePtr&)>&& cb) {
-        run_json(req, cb, true, [this](const AuthSession& s, const std::string& rid) {
-            return service_.candidateContacts(s.user_id, rid);
+        run_json(req, cb, true, [this,req](const AuthSession& s, const std::string& rid) {
+            return service_.candidateContacts(s.user_id, {}, integer_query_param(req,"before",0,1,std::numeric_limits<long long>::max()),
+                                              integer_query_param(req,"summary",0,0,1)!=0, rid);
         });
     }, {Get});
 
     app.registerHandler("/api/v1/candidate-contacts/{1}", [this](const HttpRequestPtr& req,
         std::function<void(const HttpResponsePtr&)>&& cb, const std::string& contact) {
         run_json(req, cb, true, [this, req, contact](const AuthSession& s, const std::string& rid) {
+            if (req->method()==Get)
+                return service_.candidateContacts(s.user_id, contact, integer_query_param(req,"before",0,1,std::numeric_limits<long long>::max()), false, rid);
             enforce_origin(req);
             return service_.contactAction(s.user_id, contact, parse_body(req), rid);
         });
-    }, {Post});
+    }, {Get, Post});
 
     app.registerHandler("/api/v1/projects/{1}/capability-gaps", [this](const HttpRequestPtr& req,
                                                                        std::function<void(const HttpResponsePtr&)>&& cb,
@@ -663,34 +666,42 @@ void Api::registerRoutes()
         }
     }, {Get, Post});
 
-    app.registerHandler("/api/v1/conversations/{1}/events", [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& conversationId) {
+    // Both streams use the same transport. Only the registered route selects the authorization scope.
+    auto streamUpdates = [this](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>& cb, std::optional<std::string> room) {
         const std::string rid = request_id_from(req->getParameter("request_id"));
         try {
             const std::string checked = required_request_id(req);
             auto session = authenticate(req);
+            const auto key = room ? "conversation:" + *room : "candidate:" + session.user_id;
+            auto readEvents = [this, room, user = session.user_id, checked](long long after) {
+                return room ? service_.listConversationEvents(user, *room, after, checked)
+                            : service_.candidateEvents(user, after);
+            };
             long long cursor = 0;
             std::string last = req->getHeader("last-event-id");
             if (last.empty()) last = req->getParameter("after");
             if (last.empty()) {
-                auto tail = service_.listConversationEvents(session.user_id, conversationId,
-                                                            std::numeric_limits<long long>::max(), checked);
-                cursor = tail["cursor"].get<long long>();
+                cursor = readEvents(std::numeric_limits<long long>::max())["cursor"].get<long long>();
             } else {
-                try { cursor = std::stoll(last); } catch (...) { cursor = 0; }
+                try {
+                    std::size_t used = 0;
+                    cursor = std::stoll(last, &used);
+                    if (!room && (used != last.size() || cursor < 0)) throw std::invalid_argument("cursor");
+                } catch (...) {
+                    if (!room) throw ServiceError(400,"VALIDATION_FAILED","invalid candidate cursor");
+                    cursor = 0;
+                }
+                (void)readEvents(cursor);
             }
-            (void)service_.listConversationEvents(session.user_id, conversationId, cursor, checked);
-            const std::string conversation_id = conversationId;
-            const std::string user_id = session.user_id;
             auto state = std::make_shared<StreamState>();
             state->slot = reserveStream();
             state->cursor = cursor;
             auto response = HttpResponse::newAsyncStreamResponse(
-                [this, state, user_id, conversation_id, checked, token = session.token,
+                [this, state, key, readEvents, token = session.token,
                  session_key = "session:" + session.session_id](ResponseStreamPtr stream) {
-                    const auto key = "conversation:" + conversation_id;
                     state->stream = std::shared_ptr<ResponseStream>(stream.release());
                     auto* loop = drogon::app().getLoop();
-                    loop->queueInLoop([this, state, user_id, conversation_id, checked, token, key, session_key, loop]() {
+                    loop->queueInLoop([this, state, key, readEvents, token, session_key, loop]() {
                         if (!state->stream->send("retry: 2000\n\n")) { state->slot.reset(); return; }
                         auto close = [this, state, key, session_key, loop]() {
                             if (state->closed) return;
@@ -701,14 +712,13 @@ void Api::registerRoutes()
                             state->stream->close();
                             state->slot.reset();
                         };
-                        auto pump = [this, state, user_id, conversation_id, checked, close, token]() {
+                        auto pump = [this, state, key, readEvents, close, token]() {
                             if (state->closed) return;
                             try {
                                 (void)service_.authenticate(token, false);
                                 std::size_t count;
                                 do {
-                                    auto result = service_.listConversationEvents(
-                                        user_id, conversation_id, state->cursor, checked);
+                                    auto result = readEvents(state->cursor);
                                     count = result["items"].size();
                                     for (const auto& event : result["items"]) {
                                         state->cursor = event["seq"].get<long long>();
@@ -739,6 +749,13 @@ void Api::registerRoutes()
             cb(response);
         } catch (const ServiceError& e) { cb(error_response(e, rid)); }
         catch (...) { cb(internal_error(rid)); }
+    };
+    app.registerHandler("/api/v1/conversations/{1}/events", [streamUpdates](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb, const std::string& conversationId) {
+        streamUpdates(req, cb, conversationId);
+    }, {Get});
+    app.registerHandler("/api/v1/candidate-inbox/events", [streamUpdates](const HttpRequestPtr& req,
+        std::function<void(const HttpResponsePtr&)>&& cb) {
+        streamUpdates(req, cb, std::nullopt);
     }, {Get});
 
     registerRunRoutes();

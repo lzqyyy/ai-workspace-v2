@@ -1,7 +1,7 @@
 # 数据库 ER 设计 V1.2.0
 
 - 数据库：PostgreSQL 16+
-- 迁移：`db/migrations/001_init.sql` 至 `027_candidate_matching.sql`
+- 迁移：`db/migrations/001_init.sql` 至 `028_candidate_contacts.sql`
 - 唯一业务写入者：C++ Core
 - Worker 禁止连接 PostgreSQL
 
@@ -29,6 +29,7 @@ erDiagram
     candidate_profiles ||--o{ candidate_results : qualifies
     candidate_results ||--o| candidate_contacts : opens
     candidate_contacts ||--o{ candidate_notes : contains
+    users ||--o| candidate_inbox_revisions : receives
     users ||--o{ capability_gaps : edits
     users ||--o{ capability_gap_versions : confirms
     users ||--o{ sessions : authenticates
@@ -92,7 +93,7 @@ erDiagram
 
 `013_member_doc_stats_grants.sql` 增加成员级文档统计授权。`014_event_notifications.sql` 为 Run/Conversation 事件增加 PostgreSQL 通知触发器。`015_request_limits_audit_chain.sql` 增加共享限流表、审计链头和链校验触发器。`016_room_digest_and_proactive.sql` 增加房间速览/提醒设置。`017_room_agent_tools.sql` 增加房间 Agent 工具委托和提案来源。`018_member_room_plugin_grants.sql` 改为按成员授权插件。`019_audit_chain_diagnostics.sql` 增加审计链诊断函数。`020_room_invitation_codes.sql` 增加一次性房间邀请码。`021_room_tools_standalone_runs.sql` 增加消息查阅工具和独立 Run 字段。`022_agent_room_plugins.sql` 扩展 Agent 插件委托范围。`023_room_chat.sql` 增加聊天点名队列。`024_web_account_invitations.sql` 增加首次网页开户和账号邀请。`025_room_member_permissions.sql` 增加房间角色与资源授权。026 扩展 projects 发起字段和修订号，不改变关联。
 
-001-010 为 `main` 既有迁移，本次候选未修改；011-027 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。027 建立独立候选档案、匹配和联系关系，不创建项目成员。
+001-010 为 `main` 既有迁移，本次候选未修改；011-028 均为只增迁移。013 与 018 会删除被新授权模型取代的旧授权行，但不会删除用户、消息、文档、Run 或审计事实。027 建立独立候选档案、匹配和联系关系，不创建项目成员。028 增加授权字段快照、主动结束标记、阅读截止时间与收件箱修订号。
 
 ## 4. 权限查询约束
 
@@ -101,6 +102,7 @@ erDiagram
 | Project | `project_members.user_id = current_user_id` |
 | Project Member/Agent 列表 | 当前用户是 Project member |
 | Capability Gap | Project member 可读；只有 active Project 的 owner 可创建、更新、确认 |
+| 候选沟通 | 当前账号为 `candidate_threads` 的发起人或责任人，回复另需非只读。账号 SSE 只返回自己的收件箱修订提示 |
 | Conversation | 当前用户是所属 Project member，且房间为 Project 可见、本人为创建者/受邀者，或持有 `room.read` 授权 |
 | Message | 所属 Conversation 的 Project 对当前用户可见 |
 | Agent 使用 | Agent 在 `project_agents` 中且 active；发送者为 owner/editor、对当前房间有访问权，并满足房间非 viewer 角色 |

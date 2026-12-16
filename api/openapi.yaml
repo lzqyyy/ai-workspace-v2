@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AI Workspace V2.0 Core API
-  version: 1.18.0
+  version: 1.19.0
   description: |
     Frozen REST contract between the native browser client and the C++ core.
     API requests are same-origin. Protected routes authenticate via an HttpOnly session cookie.
@@ -1342,10 +1342,12 @@ paths:
       operationId: listCandidateContacts
       tags: [Candidates]
       parameters:
+        - { name: before, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: summary, in: query, schema: { type: integer, enum: [0, 1] } }
         - $ref: '#/components/parameters/RequestId'
       responses:
         '200':
-          description: ContactList
+          description: Descending latest note, 50 contacts per page. summary=1 returns only the newest note per contact.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ContactList' }
@@ -1353,7 +1355,40 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/candidate-inbox/events:
+    get:
+      operationId: candidateInboxEvents
+      tags: [Candidates]
+      parameters:
+        - { name: request_id, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0, format: int64 } }
+        - { name: Last-Event-ID, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: Account revision changed. Reload authorized contacts. No message data.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { description: Stream quota reached }
   /api/v1/candidate-contacts/{contact_id}:
+    get:
+      operationId: getCandidateContact
+      tags: [Candidates]
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+        - { name: contact_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: before, in: query, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        '200':
+          description: Up to 50 notes before the exclusive cursor, chronological order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CandidateContact' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       operationId: updateCandidateContact
       tags: [Candidates]
@@ -1427,6 +1462,7 @@ components:
         terms: { type: string }
         school: { type: string }
         city: { type: string }
+        contact_id: { type: string, format: uuid }
         contact: { type: string }
         verification: { enum: [campus, community] }
         position: { type: integer }
@@ -1516,12 +1552,17 @@ components:
         client_request_id: { type: string, format: uuid }
         brief: { type: string }
         message: { type: string }
+        share_fields:
+          type: array
+          uniqueItems: true
+          maxItems: 4
+          items: { enum: [related_deliverable, timeframe, priority, acceptance_criteria] }
     ContactAction:
       type: object
       additionalProperties: false
       required: [action]
       properties:
-        action: { enum: [reply, exit] }
+        action: { enum: [reply, end, exit] }
         client_request_id: { type: string, format: uuid }
         message: { type: string }
     ContactList:
@@ -1529,6 +1570,8 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/CandidateContact' } }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64 }
     CandidateContact:
       type: object
       required: [id, brief, capability, as_owner, read_only, notes, candidate_label]
@@ -1538,12 +1581,25 @@ components:
         capability: { type: string }
         as_owner: { type: boolean }
         candidate_label: { type: string }
+        ended: { type: boolean }
+        read_until: { type: string, format: date-time }
+        has_more: { type: boolean }
+        next_before: { type: integer, format: int64 }
+        gap_snapshot:
+          type: object
+          additionalProperties: false
+          properties:
+            related_deliverable: { type: string }
+            timeframe: { type: string }
+            priority: { type: string }
+            acceptance_criteria: { type: string }
         read_only: { type: boolean }
         notes: { type: array, items: { $ref: '#/components/schemas/CandidateNote' } }
     CandidateNote:
       type: object
       required: [mine, message, created_at]
       properties:
+        seq: { type: integer, format: int64 }
         mine: { type: boolean }
         message: { type: string }
         created_at: { type: string }

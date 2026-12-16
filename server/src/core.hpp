@@ -28,7 +28,8 @@ public:
     Json searchCandidates(const std::string& user, const std::string& project, const Json& body, const std::string& rid);
     Json matchPage(const std::string& user, const std::string& project, const std::string& match, int after, const std::string& rid);
     Json startContact(const std::string& user, const std::string& project, const std::string& match, const Json& body, const std::string& rid);
-    Json candidateContacts(const std::string& user, const std::string& rid);
+    Json candidateContacts(const std::string& user, const std::string& contact, long long before, bool summary, const std::string& rid);
+    Json candidateEvents(const std::string& user, long long cursor);
     Json contactAction(const std::string& user, const std::string& contact, const Json& body, const std::string& rid);
     Json candidateAdmin(const Json& body);
     Json provisionUser(const Json& body);
@@ -131,6 +132,7 @@ public:
                                                   const std::string& action);
 
 private:
+    void revokeCandidateMatches(PgSession& s, const std::string& project, const std::string& owner);
     Json createAccount(PgSession& session, const Json& body);
     Json openAccountSession(PgSession& session, const Json& user);
     std::string insertOwnedProject(PgSession& session, const std::string& user_id, const std::string& name,

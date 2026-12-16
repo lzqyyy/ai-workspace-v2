@@ -1,6 +1,6 @@
 # 冻结契约索引
 
-版本：`OpenAPI 1.18.0 / Proto 1.5.0 / SSE V1.2.0`。房间邀请、插件、Agent 工具和房间角色见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。账号、限流和审计链见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26；REST 1.14.0-1.16.0 与 SSE V1.2.0 契约索引对齐：2026-12-06。
+版本：`OpenAPI 1.19.0 / Proto 1.5.0 / SSE V1.3.0`。房间邀请、插件、Agent 工具和房间角色见 [ADR-0008](../adr/ADR-0008-room-workspace.md)。账号、限流和审计链见 [ADR-0003](../adr/ADR-0003-auth-and-secrets.md)。原冻结日期：2026-11-10；工程包 A 增量冻结：2026-11-16；Run 归属与发送幂等合同收紧：2026-11-19；Conversation 实时通知：2026-11-20；Project 归档与审计读取：2026-11-21；D-13 执行归属与不可信输入边界：2026-11-25；Run Owner / retry target 接口可追溯：2026-11-26；REST 1.14.0-1.16.0 与 SSE V1.2.0 契约索引对齐：2026-12-06。
 
 | 契约 | 文件 | 校验 |
 |---|---|---|
@@ -27,3 +27,5 @@
 - `SSE V1.2.0`（兼容）：在 V1.1.0 上累计新增 `room.workspace.changed` 和 `chat.message.created`；Conversation envelope 的 `schema_version` 仍为 `1.0`，游标、心跳、回放和 Run SSE envelope 不变。
 
 URL 端口、Run 状态机和数据库既有语义保持不变。契约变更遵循 `AGENTS.md` 第 8 节。
+
+- REST 1.19.0 / SSE V1.3.0 [候选沟通](../adr/ADR-0011-candidate-contacts.md) 增加授权快照、结束、分页和账号刷新通知。

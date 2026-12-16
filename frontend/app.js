@@ -227,6 +227,8 @@ async function bootstrap() {
     state.user = await api('/api/v1/me'); els.userName.textContent = state.user.display_name;
     els.userAvatar.textContent = (state.user.display_name || 'U').slice(0, 1).toUpperCase();
     showWorkspace(); await loadWorkspace(); await restoreActiveRun();
+    const contact = sessionStorage.getItem('workspace.contact.' + state.user.id);
+    if (contact && /^[0-9a-f-]{36}$/.test(contact)) showCandidateCenter(contact);
   } catch (error) { if (error.status === 401) { showAuth(); return; } throw error; }
 }
 
@@ -1510,7 +1512,10 @@ async function confirmCapabilityGap(gap) {
     await reloadCapabilityGaps(); if (state.role === 'owner') await loadAuditEvents(); toast('缺口版本已确认');
   } catch (error) { els.settingsError.textContent = error.message; await reloadCapabilityGaps(); }
 }
+let stopCandidateUpdates;
 function candidatePanel(title) {
+  stopCandidateUpdates?.();
+  stopCandidateUpdates = null;
   const dialog = $('candidate-dialog'), root = $('candidate-content'), error = $('candidate-error');
   const user = state.user?.id, project = state.project?.id, token = uuid();
   dialog.dataset.token = token;
@@ -1526,7 +1531,12 @@ function candidatePanel(title) {
     try { await operation(); }
     catch (e) {
       if (!current()) return;
-      if ([401,403].includes(e.status)) root.replaceChildren();
+      if ([401,403].includes(e.status)) {
+        stopCandidateUpdates?.();
+        dialog.dataset.token = '';
+        root.replaceChildren();
+        if (e.status === 401) return showAuth();
+      }
       error.textContent = e.status === 409 ? '状态已变化或已发起联系。请重新查询或查看候选沟通。' :
         e.status === 403 ? '当前没有访问权限。' : e.message;
       error.scrollIntoView({block:'nearest'});
@@ -1561,38 +1571,197 @@ function candidateText(title, max) {
   return label;
 }
 
-function showCandidateCenter() {
+const gapShareFields = {related_deliverable:'关联交付物', timeframe:'时间要求', priority:'优先级', acceptance_criteria:'验收标准'};
+const gapPriorities = {low:'低', medium:'中', high:'高', critical:'紧急'};
+function gapFieldText(key, value) {
+  return gapShareFields[key] + ' · ' + (key === 'priority' ? gapPriorities[value] || value : value);
+}
+
+function showCandidateCenter(initial = '') {
   const {root, current, run, button} = candidatePanel('候选档案与沟通');
-  run(async () => {
-    const [profiles, contacts] = await Promise.all([api('/api/v1/candidate-profiles'), api('/api/v1/candidate-contacts')]);
-    if (!current()) return;
-    const inbox = roomSection(root, '候选沟通');
-    inbox.append(button('刷新记录', showCandidateCenter));
-    if (!contacts.items.length) inbox.append(roomElement('p','暂无沟通。收到联系后可在这里回复。','muted'));
-    for (const t of contacts.items) {
-      const card = roomElement('article','','candidate-card');
-      card.append(roomElement('small',t.as_owner ? '我发起的联系' : '收到的联系'),
-        roomElement('h4',[t.candidate_label,t.capability].filter(Boolean).join(' · ')),roomElement('p',t.brief));
-      for (const note of t.notes) card.append(roomElement('p',(note.mine ? '我' : '对方') + ' · ' +
-        new Date(note.created_at).toLocaleString() + '\n' + note.message, note.mine ? 'candidate-mine' : 'candidate-note'));
-      const path = '/api/v1/candidate-contacts/' + t.id;
-      if (t.read_only) card.append(roomElement('small','当前仅可回看历史'));
-      else {
-        const text = candidateText('回复',2000), key = uuid();
-        card.append(text,button('发送回复',async () => {
-          const message = text.lastChild.value.trim();
-          if (!message) throw new Error('请填写回复内容。');
-          await api(path,{method:'POST',body:JSON.stringify({action:'reply',message,client_request_id:key})});
-          if (current()) showCandidateCenter();
-        }));
-      }
-      card.append(button('退出沟通',async () => {
-        if (!window.confirm('退出后双方都无法再阅读这段沟通，确定退出？')) return;
-        await api(path,{method:'POST',body:JSON.stringify({action:'exit'})});
-        if (current()) showCandidateCenter();
-      }));
-      inbox.append(card);
+  const storageKey = 'workspace.contact.' + state.user.id;
+  const path = '/api/v1/candidate-contacts';
+  const inbox = roomSection(root, '候选沟通');
+  const layout = roomElement('div','','contact-layout');
+  const list = roomElement('div','','contact-list');
+  const detail = roomElement('article','','candidate-card contact-detail');
+  const status = roomElement('small','正在连接…','muted');
+  const tools = roomElement('div','','contact-tools');
+  const history = roomElement('div','','contact-history');
+  const header = roomElement('div'), actions = roomElement('div','','settings-list');
+  history.setAttribute('role','log');
+  detail.append(button('返回列表', () => select('')), header, history, actions);
+  layout.append(list,detail);
+  tools.append(status,button('刷新记录', () => refresh()));
+  inbox.append(tools,layout);
+  let selected = '', epoch = 0, source, timer, retry, expiry, loaded, lastPage, contacts = [];
+  let previous = [], editorId, seen = 0, retryRefresh = false;
+
+  function clearDetail() {
+    previous = []; loaded = null; editorId = null;
+    header.replaceChildren(); history.replaceChildren(); actions.replaceChildren();
+  }
+  function select(id) {
+    if (selected !== id) clearDetail();
+    selected = id;
+    layout.classList.toggle('has-detail', Boolean(id));
+    if (id) sessionStorage.setItem(storageKey,id);
+    else sessionStorage.removeItem(storageKey);
+    return refresh();
+  }
+  function title(t) {
+    return [t.as_owner ? t.candidate_label || '我发起的联系' : '收到的联系',t.capability].join(' · ');
+  }
+  function renderList(thread) {
+    list.replaceChildren();
+    if (!contacts.length) list.append(roomElement('p','暂无沟通。收到联系后可在这里回复。','muted'));
+    const rows = thread && !contacts.some(item => item.id === selected) ? [thread,...contacts] : contacts;
+    for (const t of rows) {
+      const item = button(title(t), () => select(t.id));
+      item.className = 'contact-link';
+      item.setAttribute('aria-current',String(t.id === selected));
+      const note = t.notes.at(-1);
+      item.append(roomElement('small', t.ended ? '已结束' : t.read_only ? '只读' :
+        note ? (note.mine ? '我 · ' : '对方 · ') + note.message : t.brief));
+      list.append(item);
     }
+    if (lastPage?.has_more) list.append(button('更早的沟通', () => refresh(lastPage.next_before)));
+  }
+  async function act(id, body) {
+    try { await api(path + '/' + id,{method:'POST',body:JSON.stringify(body)}); }
+    catch (e) {
+      if (!current() || selected !== id) return false;
+      if ([403,409].includes(e.status)) await refresh();
+      if (e.status !== 403) throw e;
+      return false;
+    }
+    if (!current() || selected !== id) return false;
+    if (body.action === 'exit') await select('');
+    else await refresh();
+    return true;
+  }
+  function renderThread(t, older = false) {
+    const id = t.id;
+    const bottom = history.scrollHeight - history.clientHeight - history.scrollTop < 36;
+    const oldHeight = history.scrollHeight, oldTop = history.scrollTop;
+    if (older) {
+      previous = [...t.notes, ...previous];
+      loaded = t;
+    } else {
+      // If a reconnect skipped more than one page, start a fresh contiguous window.
+      const overlap = previous.findIndex(n => n.seq === t.notes[0]?.seq);
+      previous = [...(overlap > 0 ? previous.slice(0,overlap) : []), ...t.notes];
+      if (overlap <= 0) loaded = t;
+    }
+    const until = t.read_until ? ' · 可回看到 ' + new Date(t.read_until).toLocaleString() : '';
+    header.replaceChildren(roomElement('h4',title(t)),
+      roomElement('small',(t.ended ? '已结束 · 只读' : t.read_only ? '仅可回看历史' : '沟通中') + until),
+      roomElement('p',t.brief));
+    for (const [key,value] of Object.entries(t.gap_snapshot)) header.append(roomElement('p',gapFieldText(key,value)));
+    history.replaceChildren();
+    if (loaded.has_more) history.append(button('加载更早消息',async () => {
+      const ticket = epoch;
+      try {
+        const page = await api(path + '/' + id + '?before=' + loaded.next_before);
+        if (current() && ticket === epoch) renderThread(page,true);
+      } catch (e) {
+        if (!current() || ticket !== epoch) return;
+        if (e.status === 403) return refresh();
+        throw e;
+      }
+    }));
+    for (const note of previous) history.append(roomElement('p',(note.mine ? '我' : '对方') + ' · ' +
+      new Date(note.created_at).toLocaleString() + '\n' + note.message, note.mine ? 'candidate-mine' : 'candidate-note'));
+    history.scrollTop = older ? oldTop + history.scrollHeight - oldHeight : bottom ? history.scrollHeight : oldTop;
+    if (editorId === id && !t.read_only) return;
+    actions.replaceChildren();
+    editorId = null;
+    if (!t.read_only) {
+      editorId = id;
+      const text = candidateText('回复',2000), input = text.lastChild;
+      let key = uuid();
+      input.addEventListener('input', () => { key = uuid(); });
+      actions.append(text,button('发送回复',async () => {
+        const message = input.value.trim(), sent = key;
+        if (!message) throw new Error('请填写回复内容。');
+        if (await act(id,{action:'reply',message,client_request_id:sent}) && key === sent) {
+          input.value = ''; key = uuid(); history.scrollTop = history.scrollHeight;
+        }
+      }),button('结束沟通',() => {
+        if (window.confirm('结束后双方不能再回复，仍可回看已授权的记录。确定结束？')) return act(id,{action:'end'});
+      }));
+    }
+    actions.append(button('退出沟通',() => {
+      if (window.confirm('退出后双方都无法再阅读这段沟通，确定退出？')) return act(id,{action:'exit'});
+    }));
+  }
+  async function refresh(before = 0) {
+    if (!current()) return;
+    const ticket = ++epoch, id = selected;
+    let page, thread;
+    try {
+      [page,thread] = await Promise.all([
+        api(path + '?summary=1' + (before ? '&before=' + before : '')),
+        id ? api(path + '/' + id) : null
+      ]);
+    } catch (e) {
+      if (!current() || ticket !== epoch) return;
+      retryRefresh = e.retryable || !e.status;
+      if (e.status === 403 && id) {
+        clearDetail(); list.replaceChildren();
+        await select('');
+        $('candidate-error').textContent = '沟通已退出、已到期或访问权限已收回。';
+        return;
+      }
+      throw e;
+    }
+    if (!current() || ticket !== epoch) return;
+    retryRefresh = false;
+    lastPage = page;
+    contacts = before ? contacts.concat(page.items) : page.items;
+    renderList(thread);
+    if (thread) renderThread(thread);
+    clearTimeout(expiry);
+    const deadlines = [...contacts,thread].filter(t => t?.read_until).map(t => Date.parse(t.read_until));
+    if (deadlines.length) expiry = setTimeout(() => {
+      if (!current()) return;
+      list.replaceChildren();
+      if (thread?.read_until && Date.parse(thread.read_until) <= Date.now()) clearDetail();
+      run(() => refresh());
+    },Math.min(2147483647,Math.max(1000,Math.min(...deadlines) - Date.now() + 100)));
+  }
+  function connect() {
+    if (!current()) return;
+    source = new EventSource('/api/v1/candidate-inbox/events?request_id=' + uuid());
+    source.onopen = () => {
+      if (!current()) return;
+      status.textContent = '实时更新';
+      run(() => refresh());
+    };
+    source.addEventListener('candidate.inbox.changed', event => {
+      if (!current() || Number(event.lastEventId) === seen) return;
+      seen = Number(event.lastEventId);
+      run(() => refresh());
+    });
+    source.onerror = () => {
+      if (!current()) return;
+      status.textContent = '正在重连 · 定时刷新中';
+      run(() => refresh());
+      if (source.readyState === EventSource.CLOSED) retry = setTimeout(connect,3000);
+    };
+  }
+  stopCandidateUpdates = () => {
+    source?.close(); clearTimeout(retry); clearTimeout(expiry); clearInterval(timer);
+    sessionStorage.removeItem(storageKey);
+  };
+  run(() => select(initial));
+  connect();
+  timer = setInterval(() => {
+    if (retryRefresh || source.readyState !== EventSource.OPEN) run(() => refresh());
+  },5000);
+  run(async () => {
+    const profiles = await api('/api/v1/candidate-profiles');
+    if (!current()) return;
     const list = roomSection(root,'我的候选档案');
     list.append(roomElement('p','核验仅说明校园或社群身份。发布后，获准项目的发起人可以查看档案并联系你。学校和城市可分别授权用于筛选和展示。','muted'));
     if (!profiles.items.length) list.append(roomElement('p','暂无定向邀请。','gap-empty'));
@@ -1611,11 +1780,11 @@ function showCandidateCenter() {
         }
       }
       async function consent(publish) {
-        if (!publish && !window.confirm('撤回后将停止匹配和回复，仍获授权的历史可回看。确定撤回？')) return;
+        if (!publish && !window.confirm('撤回后立即停止匹配和回复，仍获授权的历史最多可回看 30 天。确定撤回？')) return;
         await api('/api/v1/candidate-profiles/' + c.id,{method:'PATCH',body:JSON.stringify({
           revision:c.revision,publish,share_school:flags.school.checked,share_city:flags.city.checked
         })});
-        if (current()) showCandidateCenter();
+        if (current()) showCandidateCenter(selected);
       }
       if (c.status !== 'disabled') card.append(button(c.status === 'published' ? '更新发布授权' : '同意并发布',() => consent(true)));
       if (c.status === 'published') card.append(button('撤回发布',() => consent(false)));
@@ -1671,18 +1840,29 @@ function selectGapForMatching(gap) {
       for (const c of page.items) {
         const card = candidateCard(c);
         card.append(roomElement('p','匹配理由：' + c.reasons.map(x => reasons[x]).join('、'),'candidate-reasons'));
-        if (c.kind !== 'resource') {
+        if (c.contact_id) card.append(button('查看沟通',() => showCandidateCenter(c.contact_id)));
+        else if (c.kind !== 'resource') {
           const details = roomElement('details','');
           const brief = candidateText('获准公开的项目简介',500), text = candidateText('第一条消息',2000);
           const requestId = uuid();
+          const choices = roomElement('div','','settings-list');
+          const fields = [];
+          for (const key of Object.keys(gapShareFields)) {
+            if (!gap[key]) continue;
+            const label = roomElement('label',gapFieldText(key,gap[key]),'candidate-choice');
+            const input = document.createElement('input');
+            input.type = 'checkbox'; input.value = key;
+            label.prepend(input); choices.append(label); fields.push(input);
+          }
           details.append(roomElement('summary',c.kind === 'agent' ? '联系 Agent 所有者' : '联系本人'),
-            roomElement('p','对方将看到以下能力缺口、简介和消息。请勿填写私密资料。'),
-            roomElement('strong',gap.capability),brief,text,button('确认并发送',async () => {
+            roomElement('p','发送前请核对。对方将看到能力名称、你勾选的内容、简介和消息。请勿填写私密资料。'),
+            roomElement('strong',gap.capability),choices,brief,text,button('确认并发送',async () => {
               if (!brief.lastChild.reportValidity() || !text.lastChild.reportValidity()) return;
-              await api(matchPath + '/contacts',{method:'POST',body:JSON.stringify({
+              const contact = await api(matchPath + '/contacts',{method:'POST',body:JSON.stringify({
+                share_fields:fields.filter(input => input.checked).map(input => input.value),
                 profile_id:c.id,client_request_id:requestId,brief:brief.lastChild.value,message:text.lastChild.value
               })});
-              if (current()) showCandidateCenter();
+              if (current()) showCandidateCenter(contact.id);
             }));
           card.append(details);
         }
@@ -1818,8 +1998,13 @@ function bindEvents() {
     els.newConversation.textContent = event.target.value === 'invited' ? '＋ 新建受邀房间' : '＋ 新建共享对话';
   });
   setInterval(refreshRoomReminderBadge, 15000);
-  $('candidate-center')?.addEventListener('click', showCandidateCenter);
-  $('candidate-dialog')?.addEventListener('close', () => $('candidate-content').replaceChildren());
+  $('candidate-center')?.addEventListener('click', () => showCandidateCenter());
+  $('candidate-dialog')?.addEventListener('close', () => {
+    if ($('candidate-dialog').open) return;
+    stopCandidateUpdates?.();
+    stopCandidateUpdates = null;
+    $('candidate-content').replaceChildren();
+  });
   els.loginForm.addEventListener('submit', login); els.logout.addEventListener('click', logout); els.messageForm.addEventListener('submit', sendMessage);
   $('show-account-signup')?.addEventListener('click', () => showAccountSetup('signup'));
   $('show-account-bootstrap')?.addEventListener('click', () => showAccountSetup('bootstrap'));

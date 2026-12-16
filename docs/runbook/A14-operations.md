@@ -72,7 +72,7 @@ Invoke-CandidateAdmin @{
 
 - 池名与授权项目一致。verification 取 campus 或 community。kind 取 human、agent 或 resource。agent 须附本人有效的 agent_id。resource 须附 contact 联系说明，不能通过资源发起候选沟通。禁止以核验材料代替能力证据。
 - 一张档案对应一个标准能力标签，首批标签由 Core 的 matching-options 返回。mode 取 remote、onsite、either。每周 hours 可省略或填 1–168 的整数。学校、城市、能力证据不提供时省略字段。terms 必填，没有额外约束可明确写“暂无”。
-- 定向邀请只在对应账号的“候选档案与沟通”出现。本人选择授权并同意发布后才可检索。项目 owner 在项目设置中确认缺口并点击“找协作者”。候选沟通可手动刷新，不授予成员权。
+- 定向邀请只在对应账号的“候选档案与沟通”出现。本人选择授权并同意发布后才可检索。项目 owner 在项目设置中确认缺口并点击“找协作者”。候选沟通列表与详情通过账号 SSE 通知更新，仍可手动刷新，不授予成员权。结束后只读，退出后双方不可再读。撤回发布后的 30 天只决定阅读期限，不物理删除记录。
 - 停用及收回权限分别执行 `Invoke-CandidateAdmin @{action='disable'; profile_id=$profileId}` 和 `Invoke-CandidateAdmin @{action='revoke'; project_id=$projectId; pool=$pool}`。停用不可由本人解除。撤销后重新授权不会恢复旧匹配和对话。
 - 当前按试点规模每次最多排 200 条，每页 10 条。收件箱显示最近 50 段沟通及各自最近 50 条消息。查询不设固定过期小时数。具体历史清理周期尚未冻结，不自动删除。
 

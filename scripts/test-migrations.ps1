@@ -27,6 +27,7 @@ function Assert-Schema {
     $nullRows = Query-Scalar "SELECT count(*) FROM conversations WHERE project_id IS NULL;"
     if ($nullRows -ne '0') { throw "conversations.project_id contains $nullRows NULL rows" }
     $migrations = Query-Scalar "SELECT count(*) FROM schema_migrations;"
+    if ((Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='028_candidate_contacts';") -ne '1') { throw '028_candidate_contacts missing' }
     $matchingMigration = Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='027_candidate_matching';"
     if ($matchingMigration -ne '1') { throw '027_candidate_matching must appear exactly once' }
     $intakeMigration = Query-Scalar "SELECT count(*) FROM schema_migrations WHERE version='026_project_intake';"

@@ -1,8 +1,10 @@
 FROM drogonframework/drogon:v1.9.14 AS drogon
 
 FROM ubuntu:24.04 AS build
+ARG APT_MIRROR=mirrors.aliyun.com
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i "s#http://archive.ubuntu.com/ubuntu/#http://${APT_MIRROR}/ubuntu/#g; s#http://security.ubuntu.com/ubuntu/#http://${APT_MIRROR}/ubuntu/#g" /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake ninja-build pkg-config \
     libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc \
     libpq-dev libssl-dev libc-ares-dev libjsoncpp-dev uuid-dev zlib1g-dev \
@@ -21,8 +23,10 @@ RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /build -j2
 
 FROM ubuntu:24.04
+ARG APT_MIRROR=mirrors.aliyun.com
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i "s#http://archive.ubuntu.com/ubuntu/#http://${APT_MIRROR}/ubuntu/#g; s#http://security.ubuntu.com/ubuntu/#http://${APT_MIRROR}/ubuntu/#g" /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
     libgrpc++1.51t64 libprotobuf32t64 libc-ares2 libpq5 libssl3 \
     libjsoncpp25 libuuid1 zlib1g libmariadb3 libhiredis1.1.0 libsqlite3-0 \
     curl ca-certificates \

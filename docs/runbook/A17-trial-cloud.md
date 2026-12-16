@@ -103,6 +103,9 @@ docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres \
 - 登录报 Origin 错误：检查 `.env` 的 `APP_ORIGIN` 与地址栏是否完全一致。
 - 模型报错 `MODEL_PROVIDER_ERROR`：检查 `.env` 的 BASE_URL/MODEL/MODEL_API_KEY 并重启 worker。
 - 构建被 OOM kill：加 swap 或改用 `-j1`。
+- 构建报 `load metadata for docker.io/drogonframework/drogon` 超时：国内网络拉 Docker Hub 大镜像不稳定，重试一次；仍失败时在 `/etc/docker/daemon.json` 配置镜像加速源后 `systemctl restart docker` 再构建。
+- 构建 worker 时 `apt-get update` 报 `NO_PUBKEY`：基础镜像内的 Debian 源密钥/网络问题；仓库已改为 worker 运行镜像不再执行 apt（只从构建阶段拷贝 CA 证书、以数字 UID 10002 运行），重新 `git pull` 后重试即可。core 构建阶段的 Ubuntu 源已默认切到 `mirrors.aliyun.com`，可用 `--build-arg APT_MIRROR=...` 覆盖。
+- 构建阶段 `go mod download` 慢或失败：重试；或配置 Go 模块代理（`GOPROXY=https://goproxy.cn,direct`）后再构建。
 
 ## 8. 一个月后转为正式部署
 
